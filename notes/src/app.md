@@ -11,7 +11,7 @@ outputs are not WoC-address-indexed.
 ## APP_VERSION
 
 ```js
-const APP_VERSION = '2.01'
+const APP_VERSION = '2.02'
 ```
 
 Phar Lap's version, changed by hand for each release. Shown at the foot of the page as `Smart NFTs · v<version>`.
@@ -590,102 +590,97 @@ function showSeedModal(mnemonic: string, opts: { gated?: boolean; intro?: string
 
 Force the backup moment when a new seed wallet is created: show the 12 words, numbered, with a warning.
 
-## SIMPLESWAP_BASE
+## OWN_CODE_KEY
 
-```ts
-const SIMPLESWAP_BASE = 'https://simpleswap.io/'
+```js
+const OWN_CODE_KEY = { changenow: 'p2:affRefCodeCn', simpleswap: 'p2:affRefCode' }
 ```
 
 ─── Buy BSV (on-ramp) + referral propagation ───────────────────────
-SimpleSwap referral (Orange Gateway shut down). The Buy-BSV button opens SimpleSwap (swap any crypto —
-incl. stablecoins USDT/USDC — for BSV) and tags a referral chosen by precedence: a share link's ?aff=… (publisher who shared
-the page wins) → your own saved ref-code (p:affRefCode) → who gifted you (persisted) → the app default.
-SimpleSwap has a TWO-TIER affiliate, so a referrer you brought in still earns you a cut — but the LINK only
-ever carries one winning code; the tiering is settled on SimpleSwap's side. Your own code rides on the links
-you share (withAff), closing the loop.
+💵 Buy BSV opens a choice of two swap services, ChangeNOW first (the default), then SimpleSwap; `src/onramp.js`
+builds their links. Each swaps any coin for BSV, with BTC → BSV filled in. The app carries no referral code of its
+own: a link carries a user's code, chosen for each service in this order: the code in a link opened this session
+(whoever shared it), then your own saved code, then the code of whoever gifted this wallet. Your own codes ride on
+every link you share and every gift link (withAff), so whoever shares or gifts is the one credited.
 
-## DEFAULT_REF_CODE
+Your own code for each service, as saved in Earn referrals. SimpleSwap's key is the one it has always had, so a
+code saved earlier keeps working.
 
-```ts
-const DEFAULT_REF_CODE = 'efe9f9694b4f'
+## GIFTER_CODE_KEY
+
+```js
+const GIFTER_CODE_KEY = { changenow: 'p2:refByCn', simpleswap: 'p2:refBy' }
 ```
 
-Default SimpleSwap ref-code, used when no other referral is present. This is sun-dive's AFFILIATE code (the
-exchange "?ref=" link from partners.simpleswap.io — NOT the customer refer-a-friend code DzckoPqltw, whose
-link forces a signup). Buy-BSV becomes simpleswap.io/?ref=<code>&from=btc-btc&to=bsv-bsv (BSV pre-selected).
+The codes of whoever gifted this wallet, one per service: set on a gift claim (rememberGifter) and carried in the
+config backup, so they survive a restore on a new device.
 
-## incomingAff
+## AFF_FIELD
 
-```ts
-let incomingAff: string | null = null // ref-code carried in on a share link opened thi...
+```js
+const AFF_FIELD = { changenow: 'affRefCodeCn', simpleswap: 'affRefCode' }
 ```
 
-## extractRefCode
+The Earn referrals box for each service.
 
-```ts
-function extractRefCode(input: string): string | null
+## incoming
+
+```js
+const incoming = { changenow: null, simpleswap: null }
 ```
 
-ref-code carried in on a share link opened this session
+The codes carried in on a link opened this session (parseHashRoute), one per service.
 
-Pull a ref-code out of a SimpleSwap URL — either the exchange link (?ref=…) or the partner-signup link
- (customer-account/signup?referral=…) — or a bare code; null if none.
+## storedCode
 
-At `if (/^[A-Za-z0-9_-]{3,}$/.test(s)) return s`:
-
-a bare ref-code
-
-## myRefCode
-
-```ts
-function myRefCode(): string | null
+```js
+function storedCode(k)
 ```
 
-## refByCode
+A saved code, or null when there is none or storage cannot be read.
 
-```ts
-function refByCode(): string | null
+## ownCodes
+
+```js
+function ownCodes()
 ```
 
-Persisted ref-code of whoever GIFTED this wallet (set on a gift claim; rides in the config backup so it
- survives a wallet restore on a new device). Lets a gifter keep earning from a user they onboarded.
+Your own saved codes, one per service (null where there is none).
 
 ## rememberGifter
 
-```ts
-function rememberGifter(): void
+```js
+function rememberGifter()
 ```
 
-On a gift claim, remember the gifter's ref-code so their referral persists for this (often new) wallet.
-
-At `try { if (localStorage.getItem('p2:refBy') == null) localStorage.setItem('p2:refBy', incomingAff)...`:
-
-ignore
+On a gift claim, keep the codes the gift link carried, for each service that has no gifter's code kept yet, so
+whoever brought this wallet in stays credited for it.
 
 ## buyBsvUrl
 
-```ts
-function buyBsvUrl(): string
+```js
+function buyBsvUrl(swap)
 ```
 
-The Buy-BSV (SimpleSwap) URL for the active context. Precedence: a share link's aff (current page) → your
- own saved code → who gifted you (persisted) → app default. `||` so an empty code falls through cleanly.
- Pre-selects a BTC → BSV swap of ~0.001 BTC (a sane default ≈ $60 of BSV; SimpleSwap's own default is a
- wild 0.1 BTC). The buyer can still change the source coin and the amount.
+The link for one service: the code from a link opened this session, else your own, else the gifter's, else none.
+`||` so an empty code falls through.
 
-## onBuyBsv
+## showBuyBsvChoice
 
-```ts
-function onBuyBsv(): void
+```js
+function showBuyBsvChoice()
 ```
+
+The choice 💵 Buy BSV opens: a button for each service in `SWAPS` order, the first (the default) in the main colour,
+the rest secondary. A tap opens that service in a new tab and closes the choice.
 
 ## withAff
 
-```ts
-function withAff(url: string): string
+```js
+function withAff(url)
 ```
 
-Append your referral code to a share URL so buyers who open it fund up under YOUR ref-code.
+Add your own codes to a share or gift link, so whoever opens it and buys BSV swaps under them.
 
 ## collectionShareUrl
 
@@ -704,10 +699,10 @@ A shareable collection link. The collection id goes in the PATH (/c/<txid>) so l
 async function shortShareBase(txid: string, holder: string): Promise<string | null>
 ```
 
-Shorten a share link via the server: registers {txid, holder, referral} (PUBLIC only — never the
+Shorten a share link via the server: registers {txid, holder} and your referral codes (PUBLIC only — never the
  voucher) and returns `${origin}/s/<code>` for the caller to append a gift voucher to as a #hash, or
  null if the server is unreachable (callers fall back to the full /c/<txid> link, which still works
- and still previews). The referral is folded into the code, so it drops out of the visible link.
+ and still previews). The codes are folded into the short code, so they drop out of the visible link.
 
 At `} catch {`:
 
@@ -743,27 +738,21 @@ allow a later retry
 
 ## renderAffField
 
-```ts
-function renderAffField(): void
+```js
+function renderAffField()
 ```
 
-Show the saved referral code in its field (called on load).
+Show your saved codes in their Earn referrals boxes (on load, and after a save).
 
 ## onSaveAff
 
-```ts
-function onSaveAff(): void
+```js
+function onSaveAff()
 ```
 
-Save (or clear) the user's SimpleSwap referral code from the settings field.
-
-At `try { localStorage.removeItem('p2:affRefCode') } catch {`:
-
-ignore
-
-At `try { localStorage.setItem('p2:affRefCode', code) } catch {`:
-
-ignore
+Save or clear your code for each service from its Earn referrals box. A box may hold the service's referral link or
+the bare code (codeFrom); an empty box clears that service's code. While any box holds neither, nothing is saved
+and the message names that service.
 
 ## QrDecode
 
@@ -3084,10 +3073,10 @@ Refresh the "N changes since last backup" nudge in the Contacts modal (no-op if 
 async function onConfigBackup(): Promise<void>
 ```
 
-At `try { for (const k of ['p2:nftview', 'p2:nftsort', 'p2:refBy', 'p2:affRefCode']) { const v = loca...`:
+At `try { for (const k of ['p2:nftview', 'p2:nftsort', 'p2:refBy', 'p2:affRefCode', 'p2:refByCn', 'p2:a...`:
 
-p:refBy (who gifted this wallet) + p:affRefCode (your own ref-code) ride along so referral attribution
-survives a wallet restore on a new device (option-1 cross-device carry).
+Your own codes and the gifter's codes, for both swap services, ride along so referral credit survives a wallet
+restore on a new device.
 
 At `try { localStorage.setItem('p2:cfgBackupAt', String(nowMs())); localStorage.setItem('p2:cfgDirty'...`:
 
@@ -3302,13 +3291,14 @@ Reflect ownership on the storefront's buy buttons: once this wallet holds a copy
 function parseHashRoute(): { c: string; h: string | null; g: string | null; src: string | null } | null
 ```
 
-Read a `#c=…&h=…` hash route, or null if absent. Also captures a referral `aff` ref-code for this session.
+Read a `#c=…&h=…` hash route, or null if absent. Also captures the referral codes the link carries (`aff`
+ SimpleSwap's, `affcn` ChangeNOW's) for this session.
  `src` = the originating BigRed site's hostname (added by its "Get a copy" link) — used as a display cache to
  paint the cover/title/description instantly instead of waiting on the slow chain load.
 
-At `if (aff != null && aff !== '') incomingAff = aff`:
+At `for (const s of SWAPS) if (codes[s]) incoming[s] = codes[s]`:
 
-a share link's referral overrides the default Buy-BSV code
+a code in the link opened wins, for this session, over your own and the gifter's
 
 ## loadCollection
 

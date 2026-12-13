@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-5no8fxiV1i3zfyDbANvbUkQIUAdrvPSmWX5Nmkqv1eU='">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-aOYc7IWMxsPh6oxzZTpvxZJU+X7mKsv2bg5ZjMn6lKU='">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/svg+xml" href="./brand/bitcoin-sv.svg" />
   <meta name="theme-color" content="#eab300" />
@@ -175,6 +175,9 @@
     .adv-airgap { border-top:1px solid var(--line); padding-top:12px; }
     .adv-airgap > summary { cursor:pointer; font-weight:600; color:var(--muted); }
     .adv-airgap[open] > summary { color:var(--fg); }
+    .adv-airgap .adv-airgap { margin-left:12px; }
+    .swap-modal-box { width:300px; }
+    .swap-pick { display:block; width:100%; margin-top:8px; }
     .airgap-step { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:10px 0; }
     .airgap-step .airgap-h { margin-bottom:6px; }
     .airgap-step .airgap-h .muted { font-weight:400; font-size:12px; margin-left:6px; }
@@ -570,30 +573,27 @@
         </div>
         <div class="row" style="margin-top:8px">
           <button id="btnSendBsv" data-needs-key>Send</button>
-          <button id="btnSendBsvExport" class="secondary" title="Export an unsigned request to sign on your offline machine">Export for offline signing →</button>
         </div>
-        <p class="muted" style="font-size:12px;margin:6px 0 0">A plain BSV payment to any address. Change returns to this wallet. To sign offline, <b>Export</b> here, then use steps 2–3 in <b>Advanced</b> below.</p>
       </div>
 
-      <div class="kv"><b>Receive address <span class="bsv-tag">BSV ONLY</span></b>
+      <div class="kv"><b>Receive <span class="bsv-tag">BSV ONLY</span></b>
         <div class="row" style="flex-wrap:nowrap;align-items:center;gap:6px;margin-top:2px">
           <span id="address" class="mono" style="flex:1;min-width:0"></span>
           <button id="btnCopyAddr" class="secondary">Copy</button>
           <button id="btnQrAddr" class="secondary">QR</button>
         </div>
       </div>
-      <div class="kv"><b>Public key (give this to senders)</b>
+      <div class="kv"><b>Public key</b>
         <div class="row" style="flex-wrap:nowrap;align-items:center;gap:6px;margin-top:2px">
           <span id="pubkey" class="mono" style="flex:1;min-width:0"></span>
           <button id="btnCopyPub" class="secondary">Copy</button>
           <button id="btnQrPub" class="secondary">QR</button>
         </div>
       </div>
-      <p class="wallet-warn">⚠️ Send only <b>Bitcoin SV (BSV)</b> to your address above. BTC, BCH and other coins share this address format but live on a <b>different blockchain</b> — they will not arrive in this wallet.</p>
-      <div class="row" style="margin-top:8px">
-        <button id="btnNewWallet" class="secondary">New wallet</button>
-      </div>
+      <p class="wallet-warn">⚠️ Send only <b>BSV</b> here: BTC, BCH and other coins won’t arrive.</p>
 
+      <details id="advBackup" class="adv-airgap" style="margin-top:16px">
+        <summary>🔑 Backup and restore</summary>
       <div data-needs-key>
       <label class="seed-warn">⚠️ Seed phrase — your backup. Write the words down and keep them secret.</label>
       <div class="row" style="flex-wrap:nowrap; align-items:stretch">
@@ -632,32 +632,41 @@
         <button id="btnTokRescan" class="secondary">Rescan wallet history</button>
       </div>
       <p class="muted" style="font-size:12px;margin:6px 0 0">A record of every token your wallet has received, with its transactions and their proofs, kept in this browser and updated each time you open the wallet. <span id="tokBackupNote"></span> Save the file to move to another device. It holds no keys.</p>
-
-      <label style="margin-top:12px">👁 Watch a wallet (public key only — keyless)</label>
-      <div class="grid2">
-        <input id="watchPubKey" placeholder="33-/65-byte hex public key from your offline wallet" autocomplete="off" data-scan="pubkey" />
-        <button id="btnWatchLoad" class="secondary">Watch</button>
+      <div class="row" style="margin-top:12px">
+        <button id="btnNewWallet" class="secondary">New wallet</button>
       </div>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">Loads holdings + balance by public key with <b>no private key on this device</b>. Use it as the online half of an air-gapped setup: view, export unsigned requests, and broadcast — signing stays on your offline machine.</p>
+      </details>
 
       <details class="adv-airgap" style="margin-top:16px">
-        <summary>💰 Earn referrals — your Buy BSV link</summary>
+        <summary>💰 Earn referrals</summary>
         <p class="muted" style="font-size:12px;margin:8px 0 10px">
-          Paste your <b>SimpleSwap</b> referral link (or ref-code). When someone opens a sales page you
-          <b>shared</b> and taps <b>💵 Buy BSV</b>, they get BSV via SimpleSwap under your code and you earn the
-          commission (its two-tier even pays you on referrers you bring in). Leave blank to use the app default.
-          Your code rides on every link you share.
+          Paste your own <b>ChangeNOW</b> or <b>SimpleSwap</b> referral link, or just the code. It rides on every link
+          and gift you share: when someone opens one and buys BSV through <b>💵 Buy BSV</b>, the swap is made under
+          your code.
         </p>
+        <label>ChangeNOW</label>
+        <input id="affRefCodeCn" placeholder="ChangeNOW referral link or code" autocomplete="off" />
+        <label>SimpleSwap</label>
+        <input id="affRefCode" placeholder="SimpleSwap referral link or code" autocomplete="off" />
+        <div class="row" style="margin-top:8px"><button id="btnSaveAff" class="secondary">Save</button></div>
+      </details>
+
+      <details class="adv-airgap" style="margin-top:16px">
+        <summary>⚙ Advanced</summary>
+
+      <details class="adv-airgap" style="margin-top:12px">
+        <summary>👁 Watch a wallet</summary>
+        <p class="muted" style="font-size:12px;margin:8px 0 10px">Loads holdings + balance by public key with <b>no private key on this device</b>. Use it as the online half of an air-gapped setup: view, export unsigned requests, and broadcast — signing stays on your offline machine.</p>
         <div class="grid2">
-          <input id="affRefCode" placeholder="SimpleSwap referral link or ref-code" autocomplete="off" />
-          <button id="btnSaveAff" class="secondary">Save</button>
+          <input id="watchPubKey" placeholder="33-/65-byte hex public key from your offline wallet" autocomplete="off" data-scan="pubkey" />
+          <button id="btnWatchLoad" class="secondary">Watch</button>
         </div>
       </details>
 
-      <details id="advAirgap" class="adv-airgap" style="margin-top:16px">
-        <summary>⚙ Advanced — air-gapped signing</summary>
+      <details id="advAirgap" class="adv-airgap" style="margin-top:12px">
+        <summary>🔌 Offline signing</summary>
         <p class="muted" style="font-size:12px;margin:8px 0 12px">
-          Sign edition transfers/burns on a permanently-offline machine. The <b>online</b> box exports an
+          Sign BSV payments and edition transfers/burns on a permanently-offline machine. The <b>online</b> box exports an
           unsigned request, the <b>offline</b> box (which holds your key) signs it, and the online box
           broadcasts the signed transaction. Only files cross the gap — your seed phrase never does. See the
           air-gap guide in <code>docs/AIR_GAPPED.md</code>.
@@ -665,7 +674,9 @@
 
         <div class="airgap-step">
           <div class="airgap-h"><b>1 · Export an unsigned request</b> <span class="muted">online box</span></div>
-          <label>Edition to spend</label>
+          <p class="muted" style="font-size:12px;margin:0 0 6px">A payment: fill in <b>⚡ Send BSV</b> above, then</p>
+          <div class="row"><button id="btnSendBsvExport" class="secondary">Export payment →</button></div>
+          <label style="margin-top:10px">Or an edition to spend</label>
           <select id="agEdition"></select>
           <label>Action</label>
           <div class="row" style="gap:14px">
@@ -697,7 +708,7 @@
         </div>
       </details>
 
-      <details id="advCosign" class="adv-airgap" style="margin-top:16px">
+      <details id="advCosign" class="adv-airgap" style="margin-top:12px">
         <summary>✍ Co-sign a transaction somebody else built</summary>
         <p class="muted" style="font-size:12px;margin:8px 0 12px">
           Some transactions are assembled elsewhere and left with a blank where your signature goes — funding a
@@ -716,6 +727,7 @@
           <button id="btnCsSign" class="secondary" disabled>Sign my inputs →</button>
           <button id="btnCsBroadcast" class="secondary" disabled>Broadcast →</button>
         </div>
+      </details>
       </details>
     </div>
     </section>
@@ -916,7 +928,7 @@
 
     <section class="tabpanel" id="tab-help" role="tabpanel">
     <div class="card help">
-      <div class="help-backup">🔑 <b>First, back up your wallet.</b> Open the <b>Wallet</b> tab, reveal your <b>12-word seed phrase</b>, and write it down somewhere safe and private. It’s the only way to restore your wallet and funds on another device or after clearing your browser — and anyone who has it controls your wallet, so never share it.</div>
+      <div class="help-backup">🔑 <b>First, back up your wallet.</b> Open <b>Wallet → 🔑 Backup and restore</b>, reveal your <b>12-word seed phrase</b>, and write it down somewhere safe and private. It’s the only way to restore your wallet and funds on another device or after clearing your browser — and anyone who has it controls your wallet, so never share it.</div>
       <h3>What is SMART NFTs?</h3>
       <p>A self-custodial wallet for <b>publishing content as collectible editions on Bitcoin SV</b>. You publish
       something once; anyone with your link can buy their own copy in a single click. The rules — your publisher
@@ -925,7 +937,7 @@
 
       <h3>Quick start</h3>
       <ol>
-        <li><b>Back up your wallet.</b> In <b>Wallet</b>, reveal your <b>12-word seed phrase</b> and write it down somewhere safe — it restores everything on any device. (A raw <b>WIF</b> is also shown as an equivalent backup.)</li>
+        <li><b>Back up your wallet.</b> In <b>Wallet → 🔑 Backup and restore</b>, reveal your <b>12-word seed phrase</b> and write it down somewhere safe — it restores everything on any device. (A raw <b>WIF</b> is also shown as an equivalent backup.)</li>
         <li><b>Add a little BSV.</b> Send a small amount to your address (shown in <b>Wallet</b>) — you need it to publish and to buy.</li>
         <li><b>Publish an edition.</b> In <b>Publish</b>, set a name, cover, description, an optional file, and a price model, then mint.</li>
         <li><b>Share it.</b> Your edition appears in <b>My NFTs</b> — click <b>Sales page</b> to open its public link, then <b>Share</b> it anywhere.</li>
@@ -938,10 +950,11 @@
       <p class="help-sub">Your keys, balance, and backup.</p>
       <ol>
         <li><b>Check your balance</b> — click <b>Refresh balance</b>.</li>
+        <li><b>Buy BSV</b> — tap <b>💵 Buy BSV</b> and choose <b>ChangeNOW</b> or <b>SimpleSwap</b> to swap another coin for BSV.</li>
         <li><b>Receive BSV</b> — send funds to your <b>Address</b> (you need a little to publish or buy).</li>
         <li><b>Share your identity</b> — <b>Copy public key</b> to give to anyone sending you NFTs or messages.</li>
-        <li><b>Back up</b> — reveal your <b>12-word seed phrase</b>, write it down, keep it secret. Anyone with it controls the wallet; lose it with no backup and the wallet can't be recovered. (The <b>WIF</b> is shown too as an equivalent backup.)</li>
-        <li><b>Restore / recover</b> — enter your words in <b>Restore from seed phrase</b> (or a WIF in <b>Restore from WIF</b>) → <b>Restore</b>; your holdings and purchases rebuild from chain.</li>
+        <li><b>Back up</b> — in <b>🔑 Backup and restore</b>, reveal your <b>12-word seed phrase</b>, write it down, keep it secret. Anyone with it controls the wallet; lose it with no backup and the wallet can't be recovered. (The <b>WIF</b> is shown too as an equivalent backup.)</li>
+        <li><b>Restore / recover</b> — in <b>🔑 Backup and restore</b>, enter your words in <b>Restore from seed phrase</b> (or a WIF in <b>Restore from WIF</b>) → <b>Restore</b>; your holdings and purchases rebuild from chain.</li>
         <li><b>New wallet</b> — makes a fresh wallet and shows its new seed phrase to write down (back up the current one first — it gets replaced). <i>Note: wallets imported from a WIF have no seed phrase.</i></li>
       </ol>
 
@@ -1024,7 +1037,7 @@
       </ul>
 
       <h3>Backups &amp; recovery</h3>
-      <p>Your only secret is your <b>WIF</b>. If you lose this browser's data, paste the WIF into <b>Wallet → Restore from WIF</b>
+      <p>Your only secret is your <b>WIF</b>. If you lose this browser's data, paste the WIF into <b>Wallet → 🔑 Backup and restore → Restore from WIF</b>
       on any device to rebuild your holdings and purchases straight from the blockchain. <b>If you lose the WIF with no backup, the wallet can't be recovered</b> — so back it up.</p>
 
       <h3>Air-gapped (cold) signing</h3>
@@ -1035,14 +1048,14 @@
         <li><b>Online (watch) box</b> — an internet-connected device that holds <b>no key</b>. It views your holdings, <b>exports</b> unsigned requests, and <b>broadcasts</b> signed ones.</li>
       </ul>
       <p><b>One-time setup:</b> on the offline box, open the app and create/restore your wallet, then copy its
-      <b>public key</b> (Wallet tab — it's not a secret). On the online box, go to <b>Wallet → 👁 Watch a wallet</b>,
+      <b>public key</b> (Wallet tab — it's not a secret). On the online box, go to <b>Wallet → ⚙ Advanced → 👁 Watch a wallet</b>,
       paste that public key, and tap <b>Watch</b>. The online box now shows your balance and holdings with every
       signing button hidden.</p>
       <p><b>To send (the 3-step loop):</b></p>
       <ol>
-        <li><b>Export (online box).</b> Fill in <b>⚡ Send BSV</b> (or pick an edition under <b>⚙ Advanced — air-gapped signing</b>) and tap <b>Export for offline signing →</b>. It downloads a <code>…airgap-request.json</code> file. Move it to the offline box (USB stick).</li>
-        <li><b>Sign (offline box).</b> Open <b>Wallet → ⚙ Advanced → 2 · Sign offline</b>, import the request file, check the summary, and tap <b>Sign &amp; export signed tx →</b>. It downloads a signed-tx file. Move that back to the online box.</li>
-        <li><b>Broadcast (online box).</b> Open <b>⚙ Advanced → 3 · Broadcast signed</b>, import (or paste) the signed file, and tap <b>Broadcast →</b>. Done — the payment is on-chain.</li>
+        <li><b>Export (online box).</b> Fill in <b>⚡ Send BSV</b>, then open <b>Wallet → ⚙ Advanced → 🔌 Offline signing</b> and tap <b>Export payment →</b> (or pick an edition there and tap <b>Export request →</b>). It downloads a <code>…airgap-request.json</code> file. Move it to the offline box (USB stick).</li>
+        <li><b>Sign (offline box).</b> Open <b>Wallet → ⚙ Advanced → 🔌 Offline signing → 2 · Sign offline</b>, import the request file, check the summary, and tap <b>Sign &amp; export signed tx →</b>. It downloads a signed-tx file. Move that back to the online box.</li>
+        <li><b>Broadcast (online box).</b> Open <b>⚙ Advanced → 🔌 Offline signing → 3 · Broadcast signed</b>, import (or paste) the signed file, and tap <b>Broadcast →</b>. Done — the payment is on-chain.</li>
       </ol>
       <p class="muted" style="font-size:13px">The signer only ever produces the exact transaction the online wallet
       described, and refuses anything its key doesn't own. Use a <b>fresh, dedicated USB</b>, and never type your seed
@@ -1057,7 +1070,7 @@
       <div class="kv"><b>What are Threads?</b>A members-only discussion scoped to a collection's lineage — you see the creator and everyone up/down your line, with un-spoofable creator/holder badges.</div>
       <div class="kv"><b>Are my contacts safe if I switch devices?</b>Use <b>☁ Back up</b> in 📇 Contacts. It's encrypted to your own key and auto-restores when you Restore from WIF.</div>
       <div class="kv"><b>Can I keep my key offline?</b>Yes — see <b>Air-gapped (cold) signing</b> above. The online device runs watch-only (no key); a permanently-offline device signs. Only files cross between them.</div>
-      <div class="kv"><b>Can I earn when buyers fund their wallet?</b>Yes. In <b>Wallet → 💰 Earn referrals</b>, save your SimpleSwap referral link. It rides on every sales page you share, so buyers who tap <b>💵 Buy BSV</b> get BSV under your code and you earn the commission.</div>
+      <div class="kv"><b>Can I earn when buyers fund their wallet?</b>Yes. In <b>Wallet → 💰 Earn referrals</b>, save your ChangeNOW or SimpleSwap referral link. It rides on every sales page and gift link you share, so anyone who opens one and buys BSV through <b>💵 Buy BSV</b> swaps under your code.</div>
       <div class="kv"><b>Why does it say experimental?</b>The covenant tech is new and runs on real mainnet BSV — use small amounts while it's being proven.</div>
     </div>
     </section>
@@ -1213,7 +1226,7 @@
       "./impl/js/transaction.mjs": "sha384-7AitUFjvfbaiN3fdHseeTX7nq5KUGJJsKfm6o0gGqjm783iiK89CJKyTczurT3s/",
       "./src/airgap.js": "sha384-rjX8vMqkjaQiirVTvZvaF0tRWEIAIAVXmQPi7/3XlVpAicTRO0ViTaUSyEyPbAPd",
       "./src/album.js": "sha384-wb8BZqlKk6u5r+6aDx/wqmtof2+ywU7J8QRTqrye9vXhdyNs95EsTnz9cg9EyOSb",
-      "./src/app.js": "sha384-3bsPIFuTIPeEgt6JVBCu0EDbVVE9rXMW3Alvjupv2kReByXlFslbZnaN3Hheo2EG",
+      "./src/app.js": "sha384-Izm2OeIQWAY7JBdqOzsGpGRFszuRCxp1HfnH6UhfiGPEhjmErVxvyBDuXgd76hkK",
       "./src/bmc.js": "sha384-CbLkBbchKsTujiuqwFcUt3lxFrU5WSbMhftFOzWPEfGVQ/X4xrVT0Bt2lWzVGmrl",
       "./src/bmf.js": "sha384-dYWykwlVSpNv53oyF9Au8P3skweMlAB0mkvDYrLediH7M1M4FKH6gCjSb3peTVDP",
       "./src/broadcast.js": "sha384-3RlR74JDaz1lD151SYF7TShzL++P6ZEvf3hSl7VBlrELyRSxy7ngjJoUDOd+9JSK",
@@ -1235,6 +1248,7 @@
       "./src/messageCodec.js": "sha384-DZN7ZiMJDa0pdZHud3mlmCw6aoJpHEYailtQOzE1W6Ko2u1i9L5MrXB6uYKnGPe9",
       "./src/mockup.js": "sha384-dsLJ/GAmuQvcphJW/YHeumPOlFppyJ+PEbjoitJRlpqec5OO1KTW1mJrEbqUX+Wt",
       "./src/mockupIngest.js": "sha384-MZ5DeBLRJ6z9Hp4/IvwrZ5JzdIXCyz/o4VwCT6DMkVTliF4MPK1PZDcfafFdv9i/",
+      "./src/onramp.js": "sha384-vl+1xiywWgr506/20A6hm8XNSgE8vA3pGROjN/Luf0mBeFmQaxZbn7t6tCP4CyY0",
       "./src/payment.js": "sha384-N6U+0723MDi8W34SdJ/LLYdnBJXPh8Diha/XidvnhDyP9MsPY076cIUmvEDsGtgI",
       "./src/pharlapStore.js": "sha384-sb4Uksu0mnULZDoB1xfB+e4wWh4cJoVxFK5po4Nxdosseh+89swYisIwsUjhxq1q",
       "./src/preview.js": "sha384-1hV+IfpwuzoE6n5sHQkopPpfwycRQUSvTKeoHz0FDr2oMdmEAAiCeD41JpTYR44W",
@@ -1299,6 +1313,7 @@
   <link rel="modulepreload" href="./src/messageCodec.js" integrity="sha384-DZN7ZiMJDa0pdZHud3mlmCw6aoJpHEYailtQOzE1W6Ko2u1i9L5MrXB6uYKnGPe9">
   <link rel="modulepreload" href="./src/mockup.js" integrity="sha384-dsLJ/GAmuQvcphJW/YHeumPOlFppyJ+PEbjoitJRlpqec5OO1KTW1mJrEbqUX+Wt">
   <link rel="modulepreload" href="./src/mockupIngest.js" integrity="sha384-MZ5DeBLRJ6z9Hp4/IvwrZ5JzdIXCyz/o4VwCT6DMkVTliF4MPK1PZDcfafFdv9i/">
+  <link rel="modulepreload" href="./src/onramp.js" integrity="sha384-vl+1xiywWgr506/20A6hm8XNSgE8vA3pGROjN/Luf0mBeFmQaxZbn7t6tCP4CyY0">
   <link rel="modulepreload" href="./src/payment.js" integrity="sha384-N6U+0723MDi8W34SdJ/LLYdnBJXPh8Diha/XidvnhDyP9MsPY076cIUmvEDsGtgI">
   <link rel="modulepreload" href="./src/pharlapStore.js" integrity="sha384-sb4Uksu0mnULZDoB1xfB+e4wWh4cJoVxFK5po4Nxdosseh+89swYisIwsUjhxq1q">
   <link rel="modulepreload" href="./src/preview.js" integrity="sha384-1hV+IfpwuzoE6n5sHQkopPpfwycRQUSvTKeoHz0FDr2oMdmEAAiCeD41JpTYR44W">
@@ -1323,7 +1338,7 @@
   <link rel="modulepreload" href="./vendor/noble-hashes/pbkdf2.js" integrity="sha384-WO4WbsYHGdJIcIXS/DJ+onOMytASrP5MvrN1GxVSH1X6agi0co4mv/3M0ddU3KSR">
   <link rel="modulepreload" href="./vendor/noble-hashes/sha2.js" integrity="sha384-YXgpTrphhgj/WMtfF9PcPZQOE57vqATkv4wTjdFflOBTMR5ro2T6S/MkCc9vVH5q">
   <link rel="modulepreload" href="./vendor/noble-hashes/utils.js" integrity="sha384-YFMR8BWPimRHARZs0bAtgjKOWPQL0ND/lZk6QwHVzhzx71FWSqzQb1ToPgVtqapB">
-  <script type="module" src="./src/app.js" integrity="sha384-3bsPIFuTIPeEgt6JVBCu0EDbVVE9rXMW3Alvjupv2kReByXlFslbZnaN3Hheo2EG"></script>
+  <script type="module" src="./src/app.js" integrity="sha384-Izm2OeIQWAY7JBdqOzsGpGRFszuRCxp1HfnH6UhfiGPEhjmErVxvyBDuXgd76hkK"></script>
   <script src="./src/startcheck.js" integrity="sha384-6JoX8USB9TaeIj9bC+MU35L+p2R8+ovUHt1VIaQ4pZMRY3PaA/alyFU2y8c/uKYj"></script>
 </body>
 </html>

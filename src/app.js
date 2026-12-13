@@ -39,8 +39,9 @@ import { emptyMarkerBackup, updateMarkerBackup, parseMarkerBackup, mergeMarkerBa
 import { unwrapContentKey, decryptContent } from './contentCrypto.js'
 import { loadSecret, saveSecret, forgetSecret, keepStorage, UNREADABLE } from './keystore.js'
 import { decompress } from './compress.js'
+import { SWAPS, swapName, swapUrl, codeFrom, codesFrom, codeParams, withCodes } from './onramp.js'
 
-const APP_VERSION = '2.01'
+const APP_VERSION = '2.02'
 const APP_BASE = location.pathname.replace(/[^/]*$/, '')
 
 const WIF_KEY = 'p2:wallet:wif'
@@ -394,38 +395,46 @@ function showSeedModal(mnemonic, opts = {}) {
   document.body.append(overlay)
 }
 
-const SIMPLESWAP_BASE = 'https://simpleswap.io/'
-const DEFAULT_REF_CODE = 'efe9f9694b4f'
-let incomingAff = null
+const OWN_CODE_KEY = { changenow: 'p2:affRefCodeCn', simpleswap: 'p2:affRefCode' }
+const GIFTER_CODE_KEY = { changenow: 'p2:refByCn', simpleswap: 'p2:refBy' }
+const AFF_FIELD = { changenow: 'affRefCodeCn', simpleswap: 'affRefCode' }
+const incoming = { changenow: null, simpleswap: null }
 
-function extractRefCode(input) {
-  const s = input.trim()
-  if (s === '') return null
-  const m = s.match(/[?&](?:ref|referral)=([^&\s]+)/i)
-  if (m) return decodeURIComponent(m[1])
-  if (/^[A-Za-z0-9_-]{3,}$/.test(s)) return s
-  return null
+function storedCode(k) {
+  try { return localStorage.getItem(k) } catch { return null }
 }
-function myRefCode() {
-  try { return localStorage.getItem('p2:affRefCode') } catch { return null }
-}
-function refByCode() {
-  try { return localStorage.getItem('p2:refBy') } catch { return null }
+function ownCodes() {
+  return Object.fromEntries(SWAPS.map(s => [s, storedCode(OWN_CODE_KEY[s])]))
 }
 function rememberGifter() {
-  if (incomingAff == null || incomingAff === '') return
-  try { if (localStorage.getItem('p2:refBy') == null) localStorage.setItem('p2:refBy', incomingAff) } catch { }
+  for (const s of SWAPS) {
+    if (!incoming[s]) continue
+    try { if (localStorage.getItem(GIFTER_CODE_KEY[s]) == null) localStorage.setItem(GIFTER_CODE_KEY[s], incoming[s]) } catch { }
+  }
 }
-function buyBsvUrl() {
-  const code = incomingAff || myRefCode() || refByCode() || DEFAULT_REF_CODE
-  const ref = code ? 'ref=' + encodeURIComponent(code) + '&' : ''
-  return SIMPLESWAP_BASE + '?' + ref + 'from=btc-btc&to=bsv-bsv&amount=0.001'
+function buyBsvUrl(swap) {
+  return swapUrl(swap, incoming[swap] || storedCode(OWN_CODE_KEY[swap]) || storedCode(GIFTER_CODE_KEY[swap]))
 }
-function onBuyBsv() { window.open(buyBsvUrl(), '_blank', 'noopener,noreferrer') }
+function showBuyBsvChoice() {
+  const overlay = document.createElement('div')
+  overlay.className = 'modal'
+  overlay.innerHTML =
+    '<div class="modal-box swap-modal-box">' +
+    '<div class="modal-head"><span>💵 Buy BSV with</span><button class="secondary swap-close">✕ Close</button></div>' +
+    SWAPS.map((s, i) => `<button class="swap-pick${i === 0 ? '' : ' secondary'}" data-swap="${s}">${escapeHtml(swapName(s))}</button>`).join('') +
+    '</div>'
+  const close = () => overlay.remove()
+  overlay.addEventListener('click', e => { if (e.target === overlay) close() })
+  overlay.querySelector('.swap-close')?.addEventListener('click', close)
+  overlay.querySelectorAll('.swap-pick').forEach(b => b.addEventListener('click', () => {
+    window.open(buyBsvUrl(b.dataset.swap), '_blank', 'noopener,noreferrer')
+    close()
+  }))
+  document.body.append(overlay)
+}
 
 function withAff(url) {
-  const code = myRefCode()
-  return code != null && code !== '' ? `${url}&aff=${encodeURIComponent(code)}` : url
+  return withCodes(url, ownCodes())
 }
 
 function collectionShareUrl(txid, holder, giftWif) {
@@ -438,7 +447,7 @@ async function shortShareBase(txid, holder) {
   try {
     const r = await fetch(`${APP_BASE}shorten.php`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ txid, holder, aff: myRefCode() ?? undefined }),
+      body: JSON.stringify({ txid, holder, ...codeParams(ownCodes()) }),
     })
     const data = await r.json().catch(() => null)
     if (r.ok && data != null && typeof data.code === 'string' && data.code) return `${location.origin}${APP_BASE}s/${data.code}`
@@ -478,20 +487,24 @@ async function registerOgAssets(info) {
 }
 
 function renderAffField() {
-  const el = document.getElementById('affRefCode')
-  if (el != null) el.value = myRefCode() ?? ''
+  for (const s of SWAPS) {
+    const el = document.getElementById(AFF_FIELD[s])
+    if (el != null) el.value = storedCode(OWN_CODE_KEY[s]) ?? ''
+  }
 }
 function onSaveAff() {
-  const raw = val('affRefCode')
-  if (raw === '') {
-    try { localStorage.removeItem('p2:affRefCode') } catch { }
-    setStatus('Referral code cleared — your shared links use the app default.', 'ok'); return
+  const codes = {}
+  for (const s of SWAPS) {
+    const raw = val(AFF_FIELD[s])
+    if (raw === '') { codes[s] = null; continue }
+    codes[s] = codeFrom(s, raw)
+    if (codes[s] == null) { setStatus(`That doesn’t look like a ${swapName(s)} referral link or code.`, 'error'); return }
   }
-  const code = extractRefCode(raw)
-  if (code == null) { setStatus('That doesn’t look like a SimpleSwap link or ref-code.', 'error'); return }
-  try { localStorage.setItem('p2:affRefCode', code) } catch { }
-  ;($('affRefCode')).value = code
-  setStatus('Saved — your shared sales pages now carry your Buy-BSV referral.', 'ok')
+  for (const s of SWAPS) {
+    try { if (codes[s] == null) localStorage.removeItem(OWN_CODE_KEY[s]); else localStorage.setItem(OWN_CODE_KEY[s], codes[s]) } catch { }
+  }
+  renderAffField()
+  setStatus(SWAPS.some(s => codes[s] != null) ? 'Saved. Your referral codes ride on every link and gift you share.' : 'Referral codes cleared.', 'ok')
 }
 
 const JSQR_INTEGRITY = 'sha384-fT1oCiybPrQswyxqlqrxYEuhDHnrx/w0dOLPPVQ/44Bl2hLWX9TzF048m7zACfxd'
@@ -1507,7 +1520,7 @@ async function onSendBsvExport() {
       summary: `Send ${dry.sentSats.toLocaleString()} sats to ${form.toAddress}${form.sendMax ? ' (entire balance, minus fee)' : ''}.`,
     })
     downloadText(`smartnfts-payment-${dry.txId.slice(0, 8)}.airgap-request.json`, encodeAirgapRequest(req), 'application/json')
-    setStatus(`✅ Exported payment request (${dry.sentSats.toLocaleString()} sats). Sign it on your offline machine (step 2 in Advanced), then broadcast (step 3).`, 'ok')
+    setStatus(`✅ Exported payment request (${dry.sentSats.toLocaleString()} sats). Sign it on your offline machine (⚙ Advanced → 🔌 Offline signing, step 2), then broadcast (step 3).`, 'ok')
   } catch (e) {
     setStatus(`Export failed: ${(e).message}`, 'error')
   }
@@ -3326,7 +3339,7 @@ async function onConfigBackup() {
   btn.disabled = true; setStatus('Backing up your config (encrypted to your key)…')
   try {
     let prefs = {}
-    try { for (const k of ['p2:nftview', 'p2:nftsort', 'p2:refBy', 'p2:affRefCode']) { const v = localStorage.getItem(k); if (v != null) prefs[k] = v } } catch { prefs = {} }
+    try { for (const k of ['p2:nftview', 'p2:nftsort', 'p2:refBy', 'p2:affRefCode', 'p2:refByCn', 'p2:affRefCodeCn']) { const v = localStorage.getItem(k); if (v != null) prefs[k] = v } } catch { prefs = {} }
     const aliasAt = (() => { try { return parseInt(localStorage.getItem('p2:myaliasAt') ?? '0', 10) || 0 } catch { return 0 } })()
     const txId = await publishConfigBackup(provider, myKey,
       { alias: getMyAlias() || undefined, aliasAt, contacts, contactsAt, prefs }, nowMs())
@@ -3482,8 +3495,8 @@ function parseHashRoute() {
   const raw = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash
   if (!raw) return null
   const params = new URLSearchParams(raw)
-  const aff = params.get('aff')
-  if (aff != null && aff !== '') incomingAff = aff
+  const codes = codesFrom(params)
+  for (const s of SWAPS) if (codes[s]) incoming[s] = codes[s]
   const c = params.get('c')
   if (!c) return null
   return { c, h: params.get('h'), g: params.get('g'), src: params.get('src') }
@@ -4589,7 +4602,7 @@ async function init() {
   }, true)
 
   $('btnRefresh').onclick = () => void refreshBalance()
-  $('btnBuyBsv').onclick = () => onBuyBsv()
+  $('btnBuyBsv').onclick = () => showBuyBsvChoice()
   $('btnSaveAff').onclick = () => onSaveAff()
   renderAffField()
   wireScanButtons()
@@ -4622,7 +4635,7 @@ async function init() {
   $('btnTokBackupSave').onclick = () => onTokenBackupSave()
   $('btnTokBackupRestore').onclick = () => void onTokenBackupRestore()
   $('btnTokRescan').onclick = () => void rescanWalletHistory()
-  $('btnRestoreFromFile').onclick = () => ($('tokBackupFile')).click()
+  $('btnRestoreFromFile').onclick = () => { ($('advBackup')).open = true; ($('tokBackupFile')).click() }
   $('btnRestoreFromHistory').onclick = () => { showRestoreChoice(false); void rescanWalletHistory() }
   ;($('tokBackupFile')).addEventListener('change', () => { if (restoreChoicePending) void onTokenBackupRestore() })
   $('btnSendMessage').onclick = () => void onSendMessage()
