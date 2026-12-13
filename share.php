@@ -5,14 +5,14 @@
 // client-only — THE VOUCHER KEY NEVER REACHES THIS SERVER. Preview assets (cover + title/desc) are pushed by
 // the wallet when it builds a share link (register.php), so this page never touches the chain or WoC.
 
-// Resolve the target. A short code (/s/<code>) maps to {txid, holder, aff} (PUBLIC data only); a direct
+// Resolve the target. A short code (/s/<code>) maps to {txid, holder, aff, affcn} (PUBLIC data only); a direct
 // /c/<txid> carries just the txid in the path (holder + voucher live in the #hash, client-side).
-$txid = ''; $holder = ''; $aff = '';
+$txid = ''; $holder = ''; $aff = ''; $affcn = '';
 if (isset($_GET['s']) && preg_match('/^[0-9A-Za-z]{1,16}$/', $_GET['s'])) {
   $f = __DIR__ . '/links/' . $_GET['s'] . '.json';
   if (is_file($f)) {
     $rec = json_decode(@file_get_contents($f), true);
-    if (is_array($rec)) { $txid = strtolower($rec['txid'] ?? ''); $holder = strtolower($rec['holder'] ?? ''); $aff = (string)($rec['aff'] ?? ''); }
+    if (is_array($rec)) { $txid = strtolower($rec['txid'] ?? ''); $holder = strtolower($rec['holder'] ?? ''); $aff = (string)($rec['aff'] ?? ''); $affcn = (string)($rec['affcn'] ?? ''); }
   }
 }
 if ($txid === '' && isset($_GET['c'])) $txid = strtolower($_GET['c']);
@@ -66,6 +66,7 @@ header('Content-Type: text/html; charset=UTF-8');
     out.set('c', <?= json_encode($txid) ?>);
     var h = <?= json_encode($holder) ?> || p.get('h'); if (h) out.set('h', h);
     var aff = <?= json_encode($aff) ?> || p.get('aff'); if (aff) out.set('aff', aff);
+    var affcn = <?= json_encode($affcn) ?> || p.get('affcn'); if (affcn) out.set('affcn', affcn);
     if (p.get('g')) out.set('g', p.get('g'));
     location.replace(<?= json_encode($dir . '/') ?> + '#' + out.toString());
   } catch (e) { location.replace(<?= json_encode($dir . '/') ?>); }
