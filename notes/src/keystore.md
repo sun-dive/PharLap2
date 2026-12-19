@@ -81,6 +81,16 @@ export async function saveSecret(secret: Secret, id = WALLET): Promise<void>
 Seal and save, replacing what was there. Done only once it reads back and opens to the same secret, its address
 included; otherwise throws, and the caller keeps its own copy.
 
+## keepRecordAside
+
+```ts
+export async function keepRecordAside(name: string, id = WALLET): Promise<boolean>
+```
+
+Copy a record under another name exactly as it is stored, never opened: one that will not decrypt is kept for a
+day it might. False when the browser hands the record back as nothing (Safari, when it cannot use the Keychain key
+it stored it under), so there is nothing to keep; throws when the copy is not kept.
+
 ## forgetSecret
 
 ```ts

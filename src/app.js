@@ -37,7 +37,7 @@ import { readCorridor, postToNodeFeed,  } from './discussion.js'
 import { publishConfigBackup, resolveConfigBackup, mergeConfig } from './configBackup.js'
 import { emptyMarkerBackup, updateMarkerBackup, parseMarkerBackup, mergeMarkerBackups, markerTxIds, markerBackupFileName, heldTransactions,  } from './markerBackup.js'
 import { unwrapContentKey, decryptContent } from './contentCrypto.js'
-import { loadSecret, saveSecret, forgetSecret, keepStorage, lockSecret, unlockSecret, isLocked, UNREADABLE } from './keystore.js'
+import { loadSecret, saveSecret, forgetSecret, keepStorage, keepRecordAside, lockSecret, unlockSecret, isLocked, UNREADABLE } from './keystore.js'
 import { decompress } from './compress.js'
 import { SWAPS, swapName, swapUrl, codeFrom, codesFrom, codeParams, withCodes } from './onramp.js'
 
@@ -279,24 +279,50 @@ function askForUnreadable(why, p1) {
       (p1 != null ? `<button class="secondary unr-p1">Open your original wallet (${escapeHtml(short(p1.key.address(), 6))})</button>` : '') +
       '</div>' +
       '<textarea class="unr-secret" rows="2" autocomplete="off" spellcheck="false" placeholder="your 12 words, or the WIF" style="width:100%;box-sizing:border-box"></textarea>' +
+      '<div class="grid2" style="margin-top:6px"><input class="unr-pass" type="password" placeholder="Passphrase (empty if it has none)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />' +
+      '<button class="secondary unr-show">👁 Show</button></div>' +
       '<p class="unr-err" style="font-size:13px;color:#e5484d;margin:6px 0 0" hidden></p>' +
       '<div class="row" style="margin-top:12px"><button class="unr-restore">Restore</button><button class="secondary unr-new">Start a new wallet instead</button></div>' +
       '</div>'
     const field = overlay.querySelector('.unr-secret')
+    const pass = overlay.querySelector('.unr-pass')
     const err = overlay.querySelector('.unr-err')
-    const done = (r) => { field.value = ''; overlay.remove(); resolve(r) }
+    const done = (r) => { field.value = ''; pass.value = ''; overlay.remove(); resolve(r) }
+    let aside = null
+    const keepFirst = async () => {
+      if (aside != null) return true
+      try { aside = await keepRecordAside(ASIDE + 'unreadable:' + Date.now()); return true } catch { }
+      if (why === 'store') { aside = false; return true }
+      err.textContent = 'This browser would not keep the saved wallet aside, so nothing has been changed.'; err.hidden = false
+      return false
+    }
+    const show = overlay.querySelector('.unr-show')
+    show.addEventListener('click', () => {
+      const hidden = pass.type === 'password'
+      pass.type = hidden ? 'text' : 'password'; show.textContent = hidden ? '🙈 Hide' : '👁 Show'
+    })
     overlay.querySelector('.unr-reload')?.addEventListener('click', () => location.reload())
-    overlay.querySelector('.unr-p1')?.addEventListener('click', () => { if (p1 != null) done({ key: p1.key, words: p1.words, then: 'import' }) })
-    overlay.querySelector('.unr-restore')?.addEventListener('click', () => {
+    overlay.querySelector('.unr-p1')?.addEventListener('click', async () => {
+      if (p1 == null || !await keepFirst()) return
+      done({ key: p1.key, words: p1.words, then: 'import' })
+    })
+    overlay.querySelector('.unr-restore')?.addEventListener('click', async () => {
       const v = field.value.trim().replace(/\s+/g, ' ')
+      let r
       try {
-        if (bip39.isValid(v)) done({ key: keyFromMnemonic(v), words: v, then: 'recover' })
-        else done({ key: Signer.fromWif(v), words: null, then: 'recover' })
-      } catch { err.textContent = 'Those are not 12 valid words or a valid WIF.'; err.hidden = false }
+        r = bip39.isValid(v) ? { key: keyFromMnemonic(v, pass.value), words: v, pass: pass.value } : { key: Signer.fromWif(v), words: null, pass: '' }
+      } catch { err.textContent = 'Those are not 12 valid words or a valid WIF.'; err.hidden = false; return }
+      if (!await keepFirst()) return
+      done({ ...r, then: 'recover' })
     })
     const startNew = overlay.querySelector('.unr-new')
     startNew.addEventListener('click', async () => {
-      if (startNew.dataset.sure !== '1') { startNew.dataset.sure = '1'; startNew.textContent = 'Yes, replace the saved wallet'; return }
+      if (startNew.dataset.sure !== '1') {
+        if (!await keepFirst()) return
+        startNew.dataset.sure = '1'
+        startNew.textContent = aside ? 'Yes, start a new wallet: the saved one is kept aside' : 'Yes, replace the saved wallet'
+        return
+      }
       const fresh = await askNewWallet()
       done({ key: fresh.key, words: fresh.mnemonic, pass: fresh.pass, then: 'fresh' })
     })
@@ -4927,7 +4953,7 @@ async function init() {
 
   void refreshBalance()
 
-  if (loaded?.then === 'recover') await switchWallet(loaded.key, true, loaded.words ?? undefined)
+  if (loaded?.then === 'recover') await switchWallet(loaded.key, true, loaded.words ?? undefined, loaded.pass ?? '')
   if (loaded?.then === 'fresh') {
     await switchWallet(loaded.key, false, loaded.words ?? undefined, loaded.pass ?? '')
     localStorage.removeItem(BACKED_UP_KEY); showSeedModal(loaded.words ?? '')

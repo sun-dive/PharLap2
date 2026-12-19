@@ -55,6 +55,14 @@ export async function saveSecret(secret, id = WALLET) {
   }
 }
 
+export async function keepRecordAside(name, id = WALLET) {
+  const r = await idb('readonly', s => s.get(id))
+  if (r == null) return false
+  await idb('readwrite', s => s.put(r, name))
+  if ((await idb('readonly', s => s.count(name))) !== 1) throw new Error('the browser did not keep it aside')
+  return true
+}
+
 export async function forgetSecret() {
   await idb('readwrite', s => s.delete(WALLET))
 }

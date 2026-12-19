@@ -460,7 +460,12 @@ function askForUnreadable(why: 'unreadable' | 'store', p1: { key: Signer; words:
 The wallet will not open: a sealed record the browser will not open (Safari does this when it cannot use the
 Keychain key it stored it under), or (`store`) the store it is sealed in. Nothing is written over it until the
 person reloads, brings it back with its words or WIF, opens Phar Lap 1's wallet, or chooses a new wallet. The
-last three go through switchWallet, which keeps the wallet.
+last three go through switchWallet, which keeps the wallet. Before any of those three replaces the saved record, it
+is kept aside as it is stored (keepRecordAside, `aside:unreadable:<time>`), as its owner may still want it once the
+key to open it is to hand; if that copy cannot be kept, nothing changes. Where the browser hands the record back as
+nothing there is nothing to keep, and the button says it replaces the saved wallet. When the store itself would not
+open, a record it still cannot reach is not written over either. Restoring from 12 words takes the wallet's
+passphrase, if it has one.
 
 ## askForPassphrase
 

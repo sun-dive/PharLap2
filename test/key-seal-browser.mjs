@@ -433,6 +433,31 @@ try {
   ok(JSON.stringify(await asideOf(A20)) === JSON.stringify(rec20), 'and the first one is still there')
   await ev(`document.getElementById('restoreWif').value = ${JSON.stringify(NOPP.wif)}, 1`); await click('#btnRestore'); await sleep(1500)
   ok(await address() === NOPP.address && await asideOf(NOPP.address) == null, 'restoring the open wallet itself keeps nothing aside')
+
+  console.log('21 · a record that will not decrypt is kept aside, whichever way the dialog replaces it')
+  const inStore = (expr) => ev(`new Promise(res => { const r = indexedDB.open('pharlap2-keys', 1); r.onsuccess = () => { const db = r.result, s = db.transaction('keys').objectStore('keys'); const q = ${expr}; q.onsuccess = () => { db.close(); res(q.result) } } })`)
+  const unreadableAside = async () => (await inStore('s.getAllKeys()')).filter(k => String(k).startsWith('aside:unreadable:'))
+  const rawCt = async (id) => { const v = await ev(`new Promise(res => { const r = indexedDB.open('pharlap2-keys', 1); r.onsuccess = () => { const db = r.result, q = db.transaction('keys').objectStore('keys').get(${JSON.stringify(id)}); q.onsuccess = () => { db.close(); const v = q.result; res(v?.ct ? [...v.ct].map(b => b.toString(16).padStart(2, '0')).join('') : null) } } })`); return v }
+  const BAD = "(async () => { const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); return { v: 1, key, iv: new Uint8Array(12), ct: crypto.getRandomValues(new Uint8Array(64)) } })()"
+  await resetAll(); ok(await load() === 'wallet', 'a fresh wallet')
+  await idb('put', BAD); const bad21 = (await idb('get')).ct
+  ok(await load() === 'modal', 'a record that will not decrypt: the "will not open" dialog')
+  await click('.modal .unr-new')
+  ok(await until(async () => (await ev("document.querySelector('.modal .unr-new').textContent")) === 'Yes, start a new wallet: the saved one is kept aside'),
+     'Start a new wallet says the saved one is kept aside')
+  const keys21 = await unreadableAside()
+  ok(keys21.length === 1 && await rawCt(keys21[0]) === bad21, 'and it is: the record copied aside exactly as it was stored')
+  await click('.modal .unr-new'); await answerNew()
+  ok(await until(async () => (await address()) !== ''), 'a new wallet opens')
+  ok((await idb('get'))?.ct !== bad21 && await rawCt(keys21[0]) === bad21, 'the saved record is replaced, its copy aside untouched')
+  await idb('put', BAD); const bad21b = (await idb('get')).ct
+  ok(await load() === 'modal', 'another record that will not decrypt')
+  await ev(`document.querySelector('.modal .unr-secret').value = ${JSON.stringify(TW)}, document.querySelector('.modal .unr-pass').value = ${JSON.stringify('Café crème')}, 1`)
+  await click('.modal .unr-restore')
+  ok(await until(async () => (await address()) === PP.address), 'Restore there takes a passphrase: PrepSV\'s wallet for the words')
+  ok(await until(async () => (await openRecord('wallet'))?.wif?.startsWith('passphrase:')), 'kept locked under it')
+  const keys21b = await unreadableAside()
+  ok(keys21b.length === 2 && (await Promise.all(keys21b.map(rawCt))).includes(bad21b), 'the record it replaced is kept aside too, beside the first')
 } catch (e) { fail++; console.log('  ✗ stopped: ' + e.message) }
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [key-seal-browser · the sealed key in Chromium]`)
