@@ -249,7 +249,9 @@ Keep a wallet's secret: sealed, then its plain copies deleted. When this browser
 copies, as before; a sealed copy of an earlier wallet is then removed if it can be, so it cannot come back in
 place of this one. `seal` false keeps the plain copies only and touches nothing sealed. With `pass`, the wallet's
 BIP39 passphrase, every copy kept, sealed or plain, is the secret locked under it (`lockSecret`), never the key
-itself; the sealed copy also names its address, so the next load can name the wallet before it opens.
+itself; the sealed copy also names its address, so the next load can name the wallet before it opens. Without
+`pass`, a wallet kept locked here is never replaced by a plain copy of itself: opened from its WIF, which needs no
+passphrase, its locked copy stays as it is, as PrepSV keeps it.
 
 At `try { localStorage.setItem(SEALED_FLAG, '1'); localStorage.removeItem(WIF_KEY); localStorage.remo...`:
 

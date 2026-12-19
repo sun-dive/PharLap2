@@ -109,6 +109,14 @@ const wordsOrNull = (w) => (w != null && w.trim() !== '' ? w : null)
 const SEALED_FLAG = 'p2:wallet:sealed'
 
 async function keepSecret(k, w, seal = true, pass = '') {
+  if (!pass && seal) {
+    let had = null
+    try { had = await loadSecret() } catch { }
+    if (had != null && had !== UNREADABLE && isLocked(had.wif) && had.address === k.address()) {
+      keySealed = true; keyLocked = true
+      return
+    }
+  }
   const kept = pass ? { ...await lockSecret({ wif: k.toWif(), words: w }, pass), address: k.address() } : { wif: k.toWif(), words: w }
   keyLocked = !!pass
   if (seal) {
@@ -461,7 +469,9 @@ function renderWallet() {
   document.body.classList.toggle('watch-only', key == null)
   const watchEl = document.getElementById('watchBanner'); if (watchEl != null) watchEl.hidden = key != null
   const seedEl = document.getElementById('seedPhrase')
-  if (seedEl != null) seedEl.placeholder = words != null ? 'Tap Reveal to show the 12 words' : '(this wallet was imported from a WIF - it has no seed phrase; back up the WIF below)'
+  if (seedEl != null) seedEl.placeholder = words != null ? 'Tap Reveal to show the 12 words'
+    : keyLocked ? '(opened from its WIF: its 12 words are kept locked, and show once it is opened with its passphrase)'
+      : '(this wallet was imported from a WIF - it has no seed phrase; back up the WIF below)'
   hideWif()
   hideSeed()
   const sealNote = document.getElementById('keySealNote')
