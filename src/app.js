@@ -37,7 +37,7 @@ import { readCorridor, postToNodeFeed,  } from './discussion.js'
 import { publishConfigBackup, resolveConfigBackup, mergeConfig } from './configBackup.js'
 import { emptyMarkerBackup, updateMarkerBackup, parseMarkerBackup, mergeMarkerBackups, markerTxIds, markerBackupFileName, heldTransactions,  } from './markerBackup.js'
 import { unwrapContentKey, decryptContent } from './contentCrypto.js'
-import { loadSecret, saveSecret, forgetSecret, keepStorage, lockSecret, UNREADABLE } from './keystore.js'
+import { loadSecret, saveSecret, forgetSecret, keepStorage, lockSecret, unlockSecret, isLocked, UNREADABLE } from './keystore.js'
 import { decompress } from './compress.js'
 import { SWAPS, swapName, swapUrl, codeFrom, codesFrom, codeParams, withCodes } from './onramp.js'
 
@@ -102,13 +102,15 @@ function newSeedWallet() {
 
 let words = null
 let keySealed = false
+let keyLocked = false
 
 const wordsOrNull = (w) => (w != null && w.trim() !== '' ? w : null)
 
 const SEALED_FLAG = 'p2:wallet:sealed'
 
 async function keepSecret(k, w, seal = true, pass = '') {
-  const kept = pass ? await lockSecret({ wif: k.toWif(), words: w }, pass) : { wif: k.toWif(), words: w }
+  const kept = pass ? { ...await lockSecret({ wif: k.toWif(), words: w }, pass), address: k.address() } : { wif: k.toWif(), words: w }
+  keyLocked = !!pass
   if (seal) {
     try {
       await saveSecret(kept)
@@ -162,9 +164,16 @@ function copyPharLap1Items(replace) {
   for (const k of P1_FILLED_ITEMS) { const v = theirs(k); if (v != null && ours(k) == null) localStorage.setItem('p2:' + k, v) }
 }
 
-async function setAside(k, w, seal) {
-  if (seal) { try { await saveSecret({ wif: k.toWif(), words: w }, ASIDE + k.address()); return } catch { } }
-  localStorage.setItem('p2:wallet:' + ASIDE + k.address(), JSON.stringify({ wif: k.toWif(), words: w }))
+async function setAside(k, w, seal, pass = '') {
+  const kept = pass ? { ...await lockSecret({ wif: k.toWif(), words: w }, pass), address: k.address() } : { wif: k.toWif(), words: w }
+  if (seal) { try { await saveSecret(kept, ASIDE + k.address()); return } catch { } }
+  localStorage.setItem('p2:wallet:' + ASIDE + k.address(), JSON.stringify(kept))
+}
+
+async function keepLockedAside(kept) {
+  const name = ASIDE + (kept.address ?? 'locked')
+  try { await saveSecret(kept, name); return } catch { }
+  localStorage.setItem('p2:wallet:' + name, JSON.stringify(kept))
 }
 
 async function importPharLap1Watch() {
@@ -189,17 +198,25 @@ async function loadWallet() {
   if (!readable && localStorage.getItem(SEALED_FLAG) != null) return askForUnreadable('store', p1)
 
   let mine = null
-  if (kept != null) {
+  if (kept != null && isLocked(kept.wif)) {
+    const u = await askForPassphrase(kept)
+    if (u.then != null) return u
+    mine = u
+  } else if (kept != null) {
     try { mine = { key: Signer.fromWif(kept.wif), words: wordsOrNull(kept.words) } } catch { return askForUnreadable('unreadable', p1) }
   } else {
     const wif = localStorage.getItem(WIF_KEY)
-    if (wif) { try { mine = { key: Signer.fromWif(wif), words: wordsOrNull(localStorage.getItem(MNEMONIC_KEY)) } } catch { mine = null } }
+    if (wif != null && isLocked(wif)) {
+      const u = await askForPassphrase({ wif, words: null })
+      if (u.then != null) return u
+      mine = u
+    } else if (wif) { try { mine = { key: Signer.fromWif(wif), words: wordsOrNull(localStorage.getItem(MNEMONIC_KEY)) } } catch { mine = null } }
   }
 
   if (p1 != null && localStorage.getItem(IMPORTED_KEY) !== p1.key.address()) {
     const other = mine != null && mine.key.address() !== p1.key.address()
     if (other) {
-      try { await setAside(mine.key, mine.words, readable) } catch { return opened(mine, kept) }
+      try { await setAside(mine.key, mine.words, readable, mine.pass ?? '') } catch { return opened(mine, kept) }
     }
     const w = p1.words ?? (other ? null : mine?.words ?? null)
     copyPharLap1Items(other)
@@ -215,9 +232,10 @@ async function loadWallet() {
   async function opened(m, sealed) {
     if (sealed != null) {
       keySealed = true
+      keyLocked = isLocked(sealed.wif)
       try { localStorage.setItem(SEALED_FLAG, '1') } catch { }
       dropPlainCopies(sealed)
-    } else await keepSecret(m.key, m.words, readable)
+    } else await keepSecret(m.key, m.words, readable, m.pass ?? '')
     return { key: m.key, words: m.words, then: null }
   }
 }
@@ -259,6 +277,68 @@ function askForUnreadable(why, p1) {
       done({ key: fresh.key, words: fresh.mnemonic, then: 'fresh' })
     })
     document.body.append(overlay)
+  })
+}
+
+function askForPassphrase(kept) {
+  return new Promise(resolve => {
+    const known = kept.address != null
+    const overlay = document.createElement('div'); overlay.className = 'modal'
+    overlay.innerHTML =
+      '<div class="modal-box" style="max-width:460px">' +
+      '<div class="modal-head"><span>🔒 Your wallet is locked</span></div>' +
+      `<p style="font-size:13px;margin:0 0 10px">This wallet is kept under its passphrase. Type it to open ${known ? `<span class="mono">${escapeHtml(short(kept.address, 6))}</span>` : 'it'}.</p>` +
+      '<div class="grid2"><input class="lk-pass" type="password" placeholder="Passphrase" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />' +
+      '<button class="secondary lk-show">👁 Show</button></div>' +
+      '<p class="lk-err" style="font-size:13px;color:#e5484d;margin:6px 0 0" hidden></p>' +
+      '<div class="row" style="margin:10px 0 0"><button class="lk-open">Open</button></div>' +
+      (known
+        ? '<p style="font-size:13px;margin:16px 0 6px">Forgotten it? Restore this wallet from its WIF, or from its 12 words with the passphrase above.</p>' +
+          '<textarea class="lk-secret" rows="2" autocomplete="off" spellcheck="false" placeholder="its WIF, or its 12 words" style="width:100%;box-sizing:border-box"></textarea>'
+        : '') +
+      '<div class="row" style="margin-top:12px">' + (known ? '<button class="secondary lk-restore">Restore</button>' : '') +
+      '<button class="secondary lk-new">Start a new wallet instead</button></div>' +
+      '</div>'
+    const pass = overlay.querySelector('.lk-pass')
+    const secret = overlay.querySelector('.lk-secret')
+    const err = overlay.querySelector('.lk-err')
+    const say = (m) => { err.textContent = m; err.hidden = false }
+    const done = (r) => { pass.value = ''; if (secret) secret.value = ''; overlay.remove(); resolve(r) }
+    const show = overlay.querySelector('.lk-show')
+    show.addEventListener('click', () => {
+      const hidden = pass.type === 'password'
+      pass.type = hidden ? 'text' : 'password'; show.textContent = hidden ? '🙈 Hide' : '👁 Show'
+    })
+    const openBtn = overlay.querySelector('.lk-open')
+    const open = async () => {
+      err.hidden = true; openBtn.disabled = true; openBtn.textContent = 'Opening…'
+      try {
+        const s = await unlockSecret(kept, pass.value)
+        const key = Signer.fromWif(s.wif)
+        if (known && key.address() !== kept.address) throw new Error('The locked copy does not hold this wallet.')
+        done({ key, words: wordsOrNull(s.words), pass: pass.value, then: null })
+      } catch (e) { say(e.message) } finally { openBtn.disabled = false; openBtn.textContent = 'Open' }
+    }
+    openBtn.addEventListener('click', () => void open())
+    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') void open() })
+    overlay.querySelector('.lk-restore')?.addEventListener('click', () => {
+      const v = secret.value.trim().replace(/\s+/g, ' ')
+      let r
+      try {
+        r = bip39.isValid(v) ? { key: keyFromMnemonic(v, pass.value), words: v, pass: pass.value } : { key: Signer.fromWif(v), words: null, pass: '' }
+      } catch { say('Those are not 12 valid words or a valid WIF.'); return }
+      if (r.key.address() !== kept.address) { say(`Those open a different wallet, ${short(r.key.address(), 6)}, not this one.`); return }
+      done({ ...r, then: null })
+    })
+    const startNew = overlay.querySelector('.lk-new')
+    startNew.addEventListener('click', async () => {
+      if (startNew.dataset.sure !== '1') { startNew.dataset.sure = '1'; startNew.textContent = 'Yes, keep this wallet aside and start a new one'; return }
+      try { await keepLockedAside(kept) } catch { say('This browser would not keep this wallet aside, so nothing has been changed.'); return }
+      const fresh = newSeedWallet()
+      done({ key: fresh.key, words: fresh.mnemonic, then: 'fresh' })
+    })
+    document.body.append(overlay)
+    pass.focus()
   })
 }
 
@@ -348,9 +428,11 @@ function renderWallet() {
   hideWif()
   hideSeed()
   const sealNote = document.getElementById('keySealNote')
-  if (sealNote != null) sealNote.textContent = keySealed
-    ? '🔒 Kept sealed in this browser. The words and the WIF are shown only when you tap Reveal or Show.'
-    : '⚠️ This browser could not seal the key, so it is kept unsealed, as before.'
+  if (sealNote != null) sealNote.textContent = keySealed && keyLocked
+    ? '🔒 Kept sealed in this browser, and locked under its passphrase. The words and the WIF are shown only when you tap Reveal or Show.'
+    : keySealed ? '🔒 Kept sealed in this browser. The words and the WIF are shown only when you tap Reveal or Show.'
+      : keyLocked ? '🔒 Kept locked under its passphrase. This browser could not seal it as well.'
+        : '⚠️ This browser could not seal the key, so it is kept unsealed, as before.'
 }
 
 function hideWif() {

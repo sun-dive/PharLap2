@@ -216,6 +216,14 @@ let keySealed = false
 
 True when this browser keeps the key sealed, false when it could keep only the plain copy.
 
+## keyLocked
+
+```ts
+let keyLocked = false
+```
+
+True when the open wallet is kept locked under its BIP39 passphrase.
+
 ## wordsOrNull
 
 ```ts
@@ -240,7 +248,7 @@ Keep a wallet's secret: sealed, then its plain copies deleted. When this browser
 copies, as before; a sealed copy of an earlier wallet is then removed if it can be, so it cannot come back in
 place of this one. `seal` false keeps the plain copies only and touches nothing sealed. With `pass`, the wallet's
 BIP39 passphrase, every copy kept, sealed or plain, is the secret locked under it (`lockSecret`), never the key
-itself.
+itself; the sealed copy also names its address, so the next load can name the wallet before it opens.
 
 At `try { localStorage.setItem(SEALED_FLAG, '1'); localStorage.removeItem(WIF_KEY); localStorage.remo...`:
 
@@ -341,14 +349,24 @@ a cache: it fills in again
 ## setAside
 
 ```ts
-async function setAside(k: Signer, w: string | null, seal: boolean): Promise<void>
+async function setAside(k: Signer, w: string | null, seal: boolean, pass = ''): Promise<void>
 ```
 
-Keep a wallet aside, never deleted: sealed under its own name, or as a plain copy where nothing can be sealed.
+Keep a wallet aside, never deleted: sealed under its own name, or as a plain copy where nothing can be sealed. A
+wallet with a passphrase is kept aside locked under it.
 
-At `if (seal) { try { await saveSecret({ wif: k.toWif(), words: w }, ASIDE + k.address()); return } c...`:
+At `if (seal) { try { await saveSecret(kept, ASIDE + k.address()); return } catch { } }`:
 
 the plain copy below
+
+## keepLockedAside
+
+```ts
+async function keepLockedAside(kept: Secret): Promise<void>
+```
+
+Keep a locked wallet aside as it is, still locked, without opening it: sealed under its address, or as a plain
+copy where nothing can be sealed. Throws when neither can be kept.
 
 ## importPharLap1Watch
 
@@ -370,7 +388,7 @@ storage blocked: nothing to import into
 ## LoadedWallet
 
 ```ts
-interface LoadedWallet { key: Signer; words: string | null; then: 'recover' | 'fresh' | 'import' | null }
+interface LoadedWallet { key: Signer; words: string | null; then: 'recover' | 'fresh' | 'import' | null; pass?: string }
 ```
 
 What loadWallet found, and what is still to do: a restore (`recover`), a new wallet's backup (`fresh`), or Phar
@@ -386,14 +404,16 @@ The wallet on this device, in this order: Phar Lap 1's, imported once (sealed, i
 wallet here, which is kept aside); Phar Lap 2's sealed key; its plain copy from before the seal, moved into it; and
 only when none of them exists, a new seed wallet. ⛔ Never a new wallet in place of one that will not open: a sealed
 record the browser will not open, or a store that will not open where a key was sealed, is never replaced
-unasked (askForUnreadable).
+unasked (askForUnreadable). A key locked under its passphrase, sealed or in the plain copy, is opened by it first
+(askForPassphrase), then goes the same way as any other, its passphrase with it, so every copy kept of it stays
+locked.
 
 At `let readable = true`:
 
 ⚠ When the store cannot be read, whether a sealed key is in it cannot be told either: this load then writes
   nothing there, so a key sealed earlier is never written over.
 
-At `try { await setAside(mine.key, mine.words, readable) } catch { return opened(mine, kept) }`:
+At `try { await setAside(mine.key, mine.words, readable, mine.pass ?? '') } catch { return opened(mine, kept) }`:
 
 never lost: opened as it is
 
@@ -404,14 +424,16 @@ first run: a recoverable phrase
 ### loadWallet › opened
 
 ```ts
-async function opened(m: { key: Signer; words: string | null }, sealed: Secret | null): Promise<LoadedWallet>
+async function opened(m: { key: Signer; words: string | null; pass?: string }, sealed: Secret | null): Promise<LoadedWallet>
 ```
+
+A sealed record is left as it is, locked or not, so a wallet opened from its WIF keeps its locked copy.
 
 At `try { localStorage.setItem(SEALED_FLAG, '1') } catch {`:
 
 the flag only helps a later load
 
-At `} else await keepSecret(m.key, m.words, readable)`:
+At `} else await keepSecret(m.key, m.words, readable, m.pass ?? '')`:
 
 the plain copy from before the seal, moved into it
 
@@ -425,6 +447,19 @@ The wallet will not open: a sealed record the browser will not open (Safari does
 Keychain key it stored it under), or (`store`) the store it is sealed in. Nothing is written over it until the
 person reloads, brings it back with its words or WIF, opens Phar Lap 1's wallet, or chooses a new wallet. The
 last three go through switchWallet, which keeps the wallet.
+
+## askForPassphrase
+
+```ts
+function askForPassphrase(kept: Secret): Promise<LoadedWallet>
+```
+
+A wallet kept under its passphrase, asked for each time it opens: "This wallet is kept under its passphrase. Type
+it to open …", PrepSV's words. A wrong one fails AES-GCM's check and says so; the dialog stays. Where the kept copy
+names its address, it can also be restored, as itself only: from its WIF, or from its 12 words with the passphrase
+typed above, and anything that opens a different wallet is refused. Opened either way, its locked copy is kept as
+it is. "Start a new wallet instead", after a second tap, keeps it aside still locked (keepLockedAside), never
+deleted, and only then makes the new one. The passphrase is taken as typed, never trimmed: it is part of the key.
 
 ## markBackedUp
 

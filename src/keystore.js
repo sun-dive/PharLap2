@@ -36,19 +36,21 @@ export async function loadSecret(id = WALLET) {
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.iv }, r.key, r.ct)
     const s = JSON.parse(new TextDecoder().decode(plain))
     if (typeof s.wif !== 'string' || s.wif === '' || (s.words !== null && typeof s.words !== 'string')) return UNREADABLE
-    return { wif: s.wif, words: s.words }
+    if (s.address !== undefined && typeof s.address !== 'string') return UNREADABLE
+    return s.address === undefined ? { wif: s.wif, words: s.words } : { wif: s.wif, words: s.words, address: s.address }
   } catch { return UNREADABLE }
 }
 
 export async function saveSecret(secret, id = WALLET) {
   const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const plain = new TextEncoder().encode(JSON.stringify({ wif: secret.wif, words: secret.words }))
+  const kept = secret.address == null ? { wif: secret.wif, words: secret.words } : { wif: secret.wif, words: secret.words, address: secret.address }
+  const plain = new TextEncoder().encode(JSON.stringify(kept))
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain))
   plain.fill(0)
   await idb('readwrite', s => s.put({ v: 1, key, iv, ct, saved: Date.now() }, id))
   const back = await loadSecret(id)
-  if (back == null || back === UNREADABLE || back.wif !== secret.wif || back.words !== secret.words) {
+  if (back == null || back === UNREADABLE || back.wif !== kept.wif || back.words !== kept.words || back.address !== kept.address) {
     throw new Error('the browser did not keep the sealed key')
   }
 }

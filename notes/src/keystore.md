@@ -31,8 +31,12 @@ export interface Secret {
   wif: string
   /** The BIP-39 words, or null for a wallet imported from a WIF. */
   words: string | null
+  /** A locked secret's wallet address, kept beside the lock, so the page can name the wallet before it opens. */
+  address?: string
 }
 ```
+
+A secret locked under a passphrase has the locked text in `wif`, `words` null, and its address.
 
 ## UNREADABLE
 
@@ -74,8 +78,8 @@ browser has no usable IndexedDB.
 export async function saveSecret(secret: Secret, id = WALLET): Promise<void>
 ```
 
-Seal and save, replacing what was there. Done only once it reads back and opens to the same secret; otherwise
-throws, and the caller keeps its own copy.
+Seal and save, replacing what was there. Done only once it reads back and opens to the same secret, its address
+included; otherwise throws, and the caller keeps its own copy.
 
 ## forgetSecret
 

@@ -66,12 +66,15 @@ const ev = async e => {
 const event = method => new Promise(res => waiters.push({ method, res }))
 await send('Page.enable'); await send('Runtime.enable')
 
-/** Load (or reload) the page; wait until it shows a wallet ('wallet'), or the "will not open" dialog ('modal'). */
+/** Load (or reload) the page; wait until it shows a wallet ('wallet'), the "will not open" dialog ('modal'), or the
+ *  passphrase dialog of a locked wallet ('locked'). */
 async function load() {
   const loaded = event('Page.loadEventFired'); await send('Page.navigate', { url: URL_ }); await loaded
   for (let i = 0; i < 100; i++) { await sleep(100)
-    const s = await ev("(document.querySelector('.modal .unr-secret') ? 'modal' : '') + '|' + (document.getElementById('address')?.textContent ?? '')")
-    if (s.startsWith('modal') || s.split('|')[1] !== '') return s.startsWith('modal') ? 'modal' : 'wallet' }
+    const s = await ev("(document.querySelector('.modal .unr-secret') ? 'modal' : document.querySelector('.modal .lk-pass') ? 'locked' : '') + '|' + (document.getElementById('address')?.textContent ?? '')")
+    const [dialog, shown] = s.split('|')
+    if (dialog !== '') return dialog
+    if (shown !== '') return 'wallet' }
   return 'timeout'
 }
 /** The key store, read and written directly, as another script on the site could. */
@@ -290,6 +293,54 @@ try {
   await ev(`document.getElementById('restoreSeed').value = ${JSON.stringify(TW)}, 1`); await click('#btnRestoreSeed')
   ok(await until(async () => (await address()) === NOPP.address), `the same words with no passphrase open a different wallet, ${NOPP.address}`)
   ok((await openRecord('wallet'))?.wif === NOPP.wif, 'kept sealed as before, not locked')
+
+  console.log('17 · a locked wallet: its passphrase asked at every load; restored only as itself; set aside, never lost')
+  const typeLocked = (sel, v) => ev(`document.querySelector('.modal ${sel}').value = ${JSON.stringify(v)}, 1`)
+  const lockErr = () => ev("(() => { const e = document.querySelector('.modal .lk-err'); return e && !e.hidden ? e.textContent : '' })()")
+  await ev(`document.getElementById('restoreSeed').value = ${JSON.stringify(TW)}, document.getElementById('restorePass').value = ${JSON.stringify('Café crème')}, 1`)
+  await click('#btnRestoreSeed')
+  ok(await until(async () => (await address()) === PP.address), 'a passphrase wallet is open')
+  const rec17 = await openRecord('wallet')
+  ok(rec17?.address === PP.address && rec17.wif.startsWith('passphrase:') && rec17.words === null, 'its locked copy names its address beside the lock')
+  ok((await ev("document.getElementById('keySealNote').textContent")).includes('locked under its passphrase'), 'the Backup note says it is locked')
+  ok(await load() === 'locked', 'a reload asks for its passphrase before anything opens')
+  const dialog17 = await ev("document.querySelector('.modal .lk-pass').closest('.modal').textContent")
+  ok(dialog17.includes(PP.address.slice(0, 6)), `the dialog names the wallet: "${dialog17.slice(0, 110)}"`)
+  await typeLocked('.lk-pass', 'cafe creme'); await click('.modal .lk-open')
+  ok(await until(async () => (await lockErr()) === "That is not this wallet's passphrase."), 'a wrong passphrase is refused, in PrepSV\'s words')
+  ok(await address() === '' && await ev("!!document.querySelector('.modal .lk-pass')"), 'nothing opens, and the dialog stays')
+  await typeLocked('.lk-pass', 'Café crème'); await click('.modal .lk-open')
+  ok(await until(async () => (await address()) === PP.address), 'the passphrase opens it, its accents typed either way')
+  ok(await revealWords() === TW && await showWif() === PP.wif, 'once open, Reveal and Show give its words and its key')
+  ok(JSON.stringify(await openRecord('wallet')) === JSON.stringify(rec17), 'its locked copy is left exactly as it was')
+  ok(JSON.stringify(await plain()) === '[null,null]' && await anyStorageHolds(PP.wif) === null, 'and no plain copy anywhere')
+  ok(await load() === 'locked', 'the next load asks again')
+  await typeLocked('.lk-secret', NOPP.wif); await click('.modal .lk-restore')
+  ok(await until(async () => (await lockErr()).startsWith('Those open a different wallet')), 'restoring there with another wallet\'s WIF is refused')
+  await typeLocked('.lk-secret', PP.wif); await click('.modal .lk-restore')
+  ok(await until(async () => (await address()) === PP.address), 'its own WIF opens it')
+  ok(JSON.stringify(await openRecord('wallet')) === JSON.stringify(rec17), 'and its locked copy is kept, never a plain one')
+  ok(await load() === 'locked', 'so the next load still asks')
+  await typeLocked('.lk-secret', TW); await typeLocked('.lk-pass', 'Café crème'); await click('.modal .lk-restore')
+  ok(await until(async () => (await address()) === PP.address), 'its 12 words with the passphrase open it too')
+  ok(await load() === 'locked', 'asked again')
+  await click('.modal .lk-new')
+  ok(await ev("document.querySelector('.modal .lk-new').textContent") === 'Yes, keep this wallet aside and start a new one' && await address() === '',
+     'a new wallet needs a second tap')
+  await click('.modal .lk-new')
+  ok(await until(async () => { const a = await address(); return a !== '' && a !== PP.address }), 'then a new wallet opens')
+  await ev("document.querySelector('.modal .seed-done')?.click(), 1")
+  ok(JSON.stringify(await openRecord('aside:' + PP.address)) === JSON.stringify(rec17), 'the locked wallet is kept aside, still locked, as it was')
+  ok(await load() === 'wallet', 'after a reload the new wallet opens, nothing asked')
+  await idb('delete')
+  await ev(`localStorage.removeItem('p2:wallet:sealed'), localStorage.setItem('p2:wallet:wif', ${JSON.stringify(rec17.wif)}), localStorage.removeItem('p2:wallet:mnemonic'), 1`)
+  ok(await load() === 'locked', 'a locked plain copy, where nothing was sealed, asks for its passphrase too')
+  ok(await ev("!document.querySelector('.modal .lk-restore')"), 'with no address beside it, the dialog offers only the passphrase or a new wallet')
+  await typeLocked('.lk-pass', 'Café crème'); await click('.modal .lk-open')
+  ok(await until(async () => (await address()) === PP.address), 'the passphrase opens it')
+  const resealed = await openRecord('wallet')
+  ok(resealed?.wif?.startsWith('passphrase:') && resealed.address === PP.address && JSON.stringify(await plain()) === '[null,null]',
+     'and it is sealed, still locked, with no plain copy left')
 } catch (e) { fail++; console.log('  ✗ stopped: ' + e.message) }
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [key-seal-browser · the sealed key in Chromium]`)
