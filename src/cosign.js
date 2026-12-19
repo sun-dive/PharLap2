@@ -5,6 +5,7 @@ import { b58check } from '../impl/js/bip32.mjs'
 import { wireToTxid } from '../impl/js/signer.mjs'
 import { toHex } from '../impl/js/bytes.mjs'
 import { hexBytes, utf8Of, sha256Bytes, hexOf } from './bytes.js'
+import { PHARLAP_OUTPUT_SATS } from './collectionBuilder.js'
 
 const SIGNED_P2PKH_INPUT_BYTES = 107
 const FEE_PER_KB_POLICY = 100
@@ -112,14 +113,19 @@ export function analyseCosign(
   const totalOut = outputs.reduce((a, o) => a + o.satoshis, 0)
   const fee = totalIn - totalOut
   const size = rawTx.length / 2
-  const toSign = inputs.filter(i => i.mine && !i.complete).map(i => i.index)
+  const blank = inputs.filter(i => i.mine && !i.complete)
+  const markers = blank.filter(i => i.satoshis <= PHARLAP_OUTPUT_SATS)
+  const toSign = blank.filter(i => i.satoshis > PHARLAP_OUTPUT_SATS).map(i => i.index)
 
   const signedSize = size + SIGNED_P2PKH_INPUT_BYTES * toSign.length
   const feePerKb = signedSize > 0 ? Math.round((fee * 1000) / signedSize) : 0
   const youSpend = inputs.filter(i => i.mine).reduce((a, i) => a + (i.satoshis ?? 0), 0)
   const youReceive = outputs.filter(o => o.kind === 'yours').reduce((a, o) => a + o.satoshis, 0)
 
-  if (toSign.length === 0) {
+  for (const m of markers) {
+    blockers.push(`input #${m.index + 1} is a ${m.satoshis}-sat coin of yours: a marker that lets this wallet find a token. Phar Lap 2 never spends those.`)
+  }
+  if (blank.length === 0) {
     blockers.push(missing.length > 0
       ? 'no input could be matched to this wallet (some sources are missing, so this may be why)'
       : 'no input in this transaction pays this wallet — there is nothing here for it to sign')

@@ -23,6 +23,7 @@ way of meeting it, not the only one.
 
 What this still refuses:
   - to sign an input that does not pay this wallet's address
+  - to sign a 1-sat coin of this wallet: a BRC-224 marker, which is how the wallet finds a token
   - to sign at all when any input's source transaction is missing (without it the fee is unknowable,
     and an unknowable fee is precisely how a co-signer gets robbed — see FEE WARNING below)
   - to sign when a source transaction does not hash to the txid the input names
@@ -237,6 +238,13 @@ At `const scriptHash = scriptHashOf(o.script)`:
 ⚠ ONLY AN OTHERWISE-OPAQUE SCRIPT COUNTS. Change pays the same address as the funding input it
 came from, so matching scripts blindly reports ordinary change as a top-up. Anything already
 recognisable — ours, an address, a data push — is not what this is looking for.
+
+At `const markers = blank.filter(i => i.satoshis <= PHARLAP_OUTPUT_SATS)`:
+
+A 1-sat coin at this wallet's address is a BRC-224 marker: how the wallet finds a token's transaction,
+its tip, and who replicated it. `getSafeUtxos` never offers one for funding; co-signing draws the same
+line, whoever built the transaction, and refuses the whole transaction rather than sign around it, as
+it could never be broadcast with that input blank. `test/cosign.mjs` §12 pins the two lines together.
 
 At `const signedSize = size + SIGNED_P2PKH_INPUT_BYTES * toSign.length`:
 

@@ -313,6 +313,43 @@ function topUp({ was = 5000, becomes = 105000, myCoin = 120000, changeSats = 140
   ok(a.outputs[2].scriptHash === lockedHash, '★ its identity is still shown, so it can be looked up')
 }
 
+// ── ⛔ 12 · A 1-SAT COIN OF OURS IS A MARKER, NEVER SIGNED ──────────────────────────────────────────
+// BRC-224's 1-sat outputs at this wallet's address are how it finds a token. getSafeUtxos never offers
+// one for funding, and co-signing holds the same line, whoever built the transaction.
+{
+  const marker = fundingTx(me, 1), coin = fundingTx(me, 5000), two = fundingTx(me, 2)
+  const src = (s) => ({ txId: s.txid(), sourceTxHex: s.hex() })
+  const spending = (...coins) => new Tx(1,
+    coins.map(s => ({ txid: txidToWire(s.txid()), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff })),
+    [{ value: 4000, script: them.lockingScript() }, { value: 800, script: me.lockingScript() }], 0).hex()
+
+  const a = CS.analyseCosign(spending(coin, marker), [src(coin), src(marker)], me.address())
+  ok(a.toSign.includes(0) && !a.toSign.includes(1), '⛔★★★ a 1-sat coin of ours is never put up for signing')
+  ok(a.blockers.some(b => /^input #2 is a 1-sat coin of yours/.test(b)),
+     '⛔★★★ …and the transaction is refused, the coin named')
+  let threw = ''
+  try { await CS.cosignTransaction(spending(coin, marker), [src(coin), src(marker)], me) } catch (e) { threw = String(e.message) }
+  ok(/1-sat coin of yours/.test(threw), '⛔ signing refuses outright rather than signing the rest')
+
+  const alone = CS.analyseCosign(spending(marker), [src(marker)], me.address())
+  ok(alone.blockers.length === 1 && /1-sat coin/.test(alone.blockers[0]),
+     `★ a marker as our only coin is the one reason given (${alone.blockers.join(' | ')})`)
+
+  const b = CS.analyseCosign(spending(coin, two), [src(coin), src(two)], me.address())
+  ok(b.toSign.length === 2 && b.blockers.length === 0, '★★ a 2-sat coin is an ordinary coin, and signed')
+
+  const cbOut = join(tmp, 'collectionBuilder.mjs')
+  await link({ entryPoints: [join(HERE, '..', 'src', 'collectionBuilder.js')], outfile: cbOut })
+  const CB = await import(pathToFileURL(cbOut).href)
+  const offered = await CB.getSafeUtxos({ getUtxos: async () => [1, 2, 5000].map(satoshis => ({ satoshis })) })
+  const signed = [marker, two, coin].filter(s => {
+    const r = CS.analyseCosign(spending(s), [src(s)], me.address())
+    return r.toSign.length === 1
+  }).map(s => s.outputs[0].value)
+  ok(JSON.stringify(offered.map(u => u.satoshis)) === JSON.stringify(signed),
+     `★★★ co-signing draws getSafeUtxos's line: offered ${offered.map(u => u.satoshis)}, signed ${signed}`)
+}
+
 rmSync(tmp, { recursive: true, force: true })
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [co-signing · every fact derived, never believed]`)
 process.exit(fail === 0 ? 0 : 1)
