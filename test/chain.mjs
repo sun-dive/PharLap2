@@ -37,7 +37,7 @@ const clock = () => { const slept = []; return { slept, sleep: async ms => { sle
 const ME = Signer.fromSeed(new Uint8Array(64).fill(3))
 const ADDR = ME.address()
 const BASE = 'https://woc.test/v1/bsv/main'
-// ⚠ a genuinely different HOST, so the two relays get their own queues and really do race
+// a different host, as the second relay is
 const BANANA = 'https://banana.test/api/v1'
 const row = (hash, pos, value, extra = {}) => ({ tx_hash: hash, tx_pos: pos, value, ...extra })
 // ⚠⚠ ASYMMETRIC ON PURPOSE. My first attempt used 'aa'.repeat(32), which is a PALINDROME: reversing it
@@ -86,11 +86,23 @@ function provider(table, { maxRetries = 3 } = {}) {
   ok(c.slept.filter(x => x === 350).length === 2, '…and a successful one pays it too')
 }
 {
-  const http = new ChainHttp({ fetchImpl: async () => resp({}), sleep: async () => {} })
-  const a = http.limiter('https://one.test/x'), b = http.limiter('https://two.test/y')
-  ok(a !== b, '★ each HOST gets its own queue, so one slow service cannot stall another')
-  ok(http.limiter('https://one.test/z') === a, '…and the same host reuses its queue')
-  ok(MIN_REQUEST_GAP_MS === 300, '★ the gap is 300 ms, inside the explorers’ limit of one request every 250 ms')
+  // ★ ONE QUEUE FOR EVERY CALL, as the deployed wallet's queuedFetch: a call to one service waits for a call to another,
+  //   and the page's own paths (localhost's /woc/ and /banana/) are sent as they are given
+  let live = 0, maxLive = 0
+  const sent = []
+  const fetchImpl = async url => {
+    sent.push(url); live++; maxLive = Math.max(maxLive, live)
+    await new Promise(r => setTimeout(r, 5))
+    live--
+    return resp({})
+  }
+  const http = new ChainHttp({ fetchImpl, sleep: async () => {} })
+  const urls = ['https://one.test/x', 'https://two.test/y', '/woc/v1/bsv/main/chain/info', '/banana/api/v1/tx/ab']
+  const settled = await Promise.allSettled(urls.map(u => http.request(u)))
+  ok(maxLive === 1, `★★ one queue for every call: two services and the page's own paths never overlap (peak in flight: ${maxLive})`)
+  ok(settled.every(r => r.status === 'fulfilled') && urls.every(u => sent.includes(u)),
+     `★★ a path on the page's own server is sent as given, as localhost's /woc/ and /banana/ are (${settled.filter(r => r.status === 'rejected').map(r => r.reason.message).join('; ') || 'all sent'})`)
+  ok(MIN_REQUEST_GAP_MS === 300, '★ the gap after each request is 300 ms, inside the services’ limit of one request every 250 ms')
 }
 
 // ══ ⚠⚠⚠ THE INVARIANT: EVERY REQUEST THIS TRANSPORT HANDLES IS PACED ════════════════════════════════

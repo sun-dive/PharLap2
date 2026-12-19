@@ -5,8 +5,17 @@
 ★★ PORTED from the deployed wallet's `queuedFetch`, whose behaviour is not guesswork: it has survived
   contact with the free tier. What carried over, because it was right:
 
-    | a MINIMUM GAP between requests | 300 ms, so concurrent paths cannot burst through the limit |
+    | ONE QUEUE for every call       | every request, to any service, waits for the one before it |
+    | a MINIMUM GAP between requests | 300 ms after each, so concurrent paths cannot burst through |
+    | the URL AS GIVEN               | a page on localhost asks its own /woc/ and /banana/ paths   |
     | a 429 branch WITH BACKOFF      | 500 / 1000 / 1500 ms, three retries                        |
+
+  ★ The one queue and the URL as given were lost in the port and are restored, his words: *"It was not supposed to regress
+    the rate limiter."* · *"Use of localhost in PharLap2 must be restored. Without it, the moment 2 or more people try
+    to use the wallet at the same time, the wallet will stop working for everyone for several minutes."* · *"The
+    reason for localhost is to avoid all traffic to the API as being seen as coming from the same domain. The traffic
+    is instead seen as coming from the user's own IP address."* The port had made a queue per host, and read a host
+    from each URL, which refused the page's own paths ("not a URL"), so on localhost nothing was sent.
 
   ⛔ 429 IS NOT AN ERROR AND MUST NEVER BE REPORTED AS ONE. It means "ask again shortly". A verifier
     that reports *invalid* when it was merely throttled is worse than one that waits, because the
@@ -16,13 +25,10 @@
   one variable really does see every request. The server-side sibling cannot use this and does not:
   there each request is its own process, so its queue lives in a file lock instead.
 
-⚠ FOUR DELIBERATE DIFFERENCES from the deployed version, stated rather than smuggled in:
-  1. **The queue is PER HOST.** One global chain for every service is safe but throws away half the
-     throughput - they are different services with different limits. It also removes the deployed
-     version's footgun, which needed the comment *"do not instantiate multiple providers"*.
-  2. **`Retry-After` is honoured** when the server sends one. If a service tells you exactly how long
+⚠ TWO DIFFERENCES from the deployed version, stated rather than smuggled in:
+  1. **`Retry-After` is honoured** when the server sends one. If a service tells you exactly how long
      to wait, guessing 500 ms instead is worse for both sides.
-  3. **`confirmLanded` is NOT fired automatically.** The deployed version starts it unawaited after
+  2. **`confirmLanded` is NOT fired automatically.** The deployed version starts it unawaited after
      every broadcast. That is right in an app, which owns the page and can log to a console; it is
      wrong in a library, which would be starting background work the caller cannot await, observe or
      cancel, and whose failures surface nowhere. ⇒ It is a method the caller starts. ⚠ The guard
@@ -34,7 +40,9 @@
 
 ## MIN_REQUEST_GAP_MS
 
-★ 300 ms: inside the explorers' free-tier limit of one request every 250 ms, with room to spare.
+★ 300 ms after each request, inside WhatsOnChain's and BananaBlocks' limit of one request every 250 ms. The
+  deployed wallet waited 350 ms; shortened on purpose, his words: *"The change from 350ms to 300ms was deliberate.
+  That was to speed up performance a little. The actual speed limit set by WoC and BB is 250ms."*
 
 ## BANANA_MAIN
 
@@ -81,9 +89,8 @@ At `await this.sleep(this.minGapMs)`:
 @param fetchImpl  defaults to the platform `fetch`
 @param sleep      injectable so the suite does not spend real seconds proving the pacing
 
-### ChainHttp.limiter
-
-⚠ One queue per host. Two services throttle independently, so one queue would halve both.
+One queue (`queue`) for every request this transport sends, whatever its host, as the deployed wallet's single
+`fetchQueue`. A URL is handed to `fetchImpl` as it is given, so a relative path resolves against the page.
 
 ### ChainHttp.request
 
@@ -103,5 +110,5 @@ At `const after = resp.headers?.get?.('retry-after')`:
   other sixteen methods, including the whole merkle-proof layer with its two-source adapters.
 
 ★★★ SO THE BOUNDARY IS: this module is the TRANSPORT. `ChainHttp` and `RateLimiter` are genuinely new
-  and genuinely better than what they replace — per-host queues, `Retry-After`, an injectable clock.
+  and genuinely better than what they replace — `Retry-After`, an injectable clock.
   Everything ABOVE the transport already exists and is adapted, not rebuilt.

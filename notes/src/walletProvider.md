@@ -21,11 +21,12 @@ At `import { ChainHttp } from '../impl/js/chain.mjs'`:
 
 ★★ THE QUEUE MOVED, THE BEHAVIOUR DID NOT. `fetchWithRetry` and `queuedFetch` keep their names and
   their signatures, so every call site below is untouched; only what sits behind them changed. That is
-  the point of the swap: this is 614 lines of working code and 7 of them needed to move.
+  the point of the swap: this is 614 lines of working code and 7 of them needed to move. As deployed: one
+  queue for every call, and every URL sent as given, so on localhost the wallet asks its own /woc/ and /banana/
+  paths; 300 ms after each call, shortened from the deployed 350 ms on purpose (see `impl/js/chain.mjs`'s notes,
+  where the port's queue per host was undone).
 
 ★ What the shared transport adds over the version it replaces:
-  | a queue PER HOST | two services throttle independently, so one queue halved both - and it removes
-    the footgun that made "do not instantiate multiple providers" a necessary comment |
   | `Retry-After` honoured | when a service says how long to wait, guessing 500 ms is worse for both |
   | an INJECTABLE transport and clock | so a 429 storm, a Retry-After header and two callers racing are
     graded offline, which a live API will not reproduce on demand |

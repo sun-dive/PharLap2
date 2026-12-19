@@ -33,22 +33,13 @@ export class ChainHttp {
     this.sleep = sleep
     this.minGapMs = minGapMs
     this.maxRetries = maxRetries
-    this.limiters = new Map()
-  }
-
-  limiter(url) {
-    let host
-    try { host = new URL(url).host } catch { throw new ChainError(`not a URL: ${url}`) }
-    if (!host) throw new ChainError(`no host in URL: ${url}`)
-    if (!this.limiters.has(host)) this.limiters.set(host, new RateLimiter(this.minGapMs, this.sleep))
-    return this.limiters.get(host)
+    this.queue = new RateLimiter(minGapMs, sleep)
   }
 
   async request(url, init) {
     if (this.fetchImpl === null) throw new ChainError('no fetch available and none was injected')
-    const lim = this.limiter(url)
     for (let attempt = 0; ; attempt++) {
-      const resp = await lim.run(() => this.fetchImpl(url, init))
+      const resp = await this.queue.run(() => this.fetchImpl(url, init))
       if (resp.status !== 429 || attempt >= this.maxRetries) return resp
       const after = resp.headers?.get?.('retry-after')
       const ms = after !== null && after !== undefined && after !== '' && Number.isFinite(Number(after))
