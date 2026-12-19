@@ -1493,7 +1493,7 @@ async function onSendBsv() {
   const k = requireKey(); if (k == null) return
   const form = readSendBsvForm()
   if (form == null) return
-  if (!confirm(`Send ${form.sendMax ? 'your entire spendable balance' : `${form.amountSats.toLocaleString()} sats`} to\n${form.toAddress}?\n\n(Minus the network fee. Change returns to this wallet.)`)) return
+  if (!confirm(`Send ${form.sendMax ? 'your entire spendable balance' : `${form.amountSats.toLocaleString()} sats`} to\n${form.toAddress}?\n\n${form.sendMax ? '(Minus the network fee.)' : '(Plus the network fee. Change returns to this wallet.)'}`)) return
   setStatus('Sending BSV…')
   try {
     const r = await sendPayment(provider, k, form)

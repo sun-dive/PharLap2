@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-Lhf+TfYfK2cJY3+FJeQHHU1smsqOxWVTKUo3WodYaDA='">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-wAcEmx072TFUqZpBZAV0mO+sKF4uXrx7tyLeH+FcP84='">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/svg+xml" href="./brand/bitcoin-sv.svg" />
   <meta name="theme-color" content="#eab300" />
@@ -949,13 +949,13 @@
       <h4>💰 Wallet</h4>
       <p class="help-sub">Your keys, balance, and backup.</p>
       <ol>
-        <li><b>Check your balance</b> — click <b>Refresh balance</b>.</li>
-        <li><b>Buy BSV</b> — tap <b>💵 Buy BSV</b> and choose <b>ChangeNOW</b> or <b>SimpleSwap</b> to swap another coin for BSV.</li>
-        <li><b>Receive BSV</b> — send funds to your <b>Address</b> (you need a little to publish or buy).</li>
-        <li><b>Share your identity</b> — <b>Copy public key</b> to give to anyone sending you NFTs or messages.</li>
-        <li><b>Back up</b> — in <b>🔑 Backup and restore</b>, reveal your <b>12-word seed phrase</b>, write it down, keep it secret. Anyone with it controls the wallet; lose it with no backup and the wallet can't be recovered. (The <b>WIF</b> is shown too as an equivalent backup.)</li>
-        <li><b>Restore / recover</b> — in <b>🔑 Backup and restore</b>, enter your words in <b>Restore from seed phrase</b> (or a WIF in <b>Restore from WIF</b>) → <b>Restore</b>; your holdings and purchases rebuild from chain.</li>
-        <li><b>New wallet</b> — makes a fresh wallet and shows its new seed phrase to write down (back up the current one first — it gets replaced). <i>Note: wallets imported from a WIF have no seed phrase.</i></li>
+        <li><b>Check your balance</b>: click <b>Refresh balance</b>.</li>
+        <li><b>Buy BSV</b>: tap <b>💵 Buy BSV</b> and choose <b>ChangeNOW</b> or <b>SimpleSwap</b> to swap another coin for BSV.</li>
+        <li><b>Receive BSV</b>: send funds to your <b>Address</b> (you need a little to publish or buy).</li>
+        <li><b>Share your identity</b>: <b>Copy public key</b> to give to anyone sending you NFTs or messages.</li>
+        <li><b>Back up</b>: in <b>🔑 Backup and restore</b>, reveal your <b>12-word seed phrase</b>, write it down, keep it secret. Anyone with it controls the wallet; lose it with no backup and the wallet can't be recovered. (The <b>WIF</b> is shown too as an equivalent backup.)</li>
+        <li><b>Restore / recover</b>: in <b>🔑 Backup and restore</b>, enter your words in <b>Restore from seed phrase</b> (or a WIF in <b>Restore from WIF</b>) → <b>Restore</b>; your holdings and purchases rebuild from chain.</li>
+        <li><b>New wallet</b>: makes a fresh wallet and shows its new seed phrase to write down (back up the current one first — it gets replaced). <i>Note: wallets imported from a WIF have no seed phrase.</i></li>
       </ol>
 
       <h4>🪪 Identity &amp; contacts</h4>
@@ -1226,7 +1226,7 @@
       "./impl/js/transaction.mjs": "sha384-7AitUFjvfbaiN3fdHseeTX7nq5KUGJJsKfm6o0gGqjm783iiK89CJKyTczurT3s/",
       "./src/airgap.js": "sha384-rjX8vMqkjaQiirVTvZvaF0tRWEIAIAVXmQPi7/3XlVpAicTRO0ViTaUSyEyPbAPd",
       "./src/album.js": "sha384-wb8BZqlKk6u5r+6aDx/wqmtof2+ywU7J8QRTqrye9vXhdyNs95EsTnz9cg9EyOSb",
-      "./src/app.js": "sha384-Izm2OeIQWAY7JBdqOzsGpGRFszuRCxp1HfnH6UhfiGPEhjmErVxvyBDuXgd76hkK",
+      "./src/app.js": "sha384-W0io2aQO4lv4RlJM9MOyvrUiNNHTcYDkjRr3oNag3KnlI2sx+v4xSB0TWyOkA2Ec",
       "./src/bmc.js": "sha384-CbLkBbchKsTujiuqwFcUt3lxFrU5WSbMhftFOzWPEfGVQ/X4xrVT0Bt2lWzVGmrl",
       "./src/bmf.js": "sha384-dYWykwlVSpNv53oyF9Au8P3skweMlAB0mkvDYrLediH7M1M4FKH6gCjSb3peTVDP",
       "./src/broadcast.js": "sha384-3RlR74JDaz1lD151SYF7TShzL++P6ZEvf3hSl7VBlrELyRSxy7ngjJoUDOd+9JSK",
@@ -1338,7 +1338,7 @@
   <link rel="modulepreload" href="./vendor/noble-hashes/pbkdf2.js" integrity="sha384-WO4WbsYHGdJIcIXS/DJ+onOMytASrP5MvrN1GxVSH1X6agi0co4mv/3M0ddU3KSR">
   <link rel="modulepreload" href="./vendor/noble-hashes/sha2.js" integrity="sha384-YXgpTrphhgj/WMtfF9PcPZQOE57vqATkv4wTjdFflOBTMR5ro2T6S/MkCc9vVH5q">
   <link rel="modulepreload" href="./vendor/noble-hashes/utils.js" integrity="sha384-YFMR8BWPimRHARZs0bAtgjKOWPQL0ND/lZk6QwHVzhzx71FWSqzQb1ToPgVtqapB">
-  <script type="module" src="./src/app.js" integrity="sha384-Izm2OeIQWAY7JBdqOzsGpGRFszuRCxp1HfnH6UhfiGPEhjmErVxvyBDuXgd76hkK"></script>
+  <script type="module" src="./src/app.js" integrity="sha384-W0io2aQO4lv4RlJM9MOyvrUiNNHTcYDkjRr3oNag3KnlI2sx+v4xSB0TWyOkA2Ec"></script>
   <script src="./src/startcheck.js" integrity="sha384-6JoX8USB9TaeIj9bC+MU35L+p2R8+ovUHt1VIaQ4pZMRY3PaA/alyFU2y8c/uKYj"></script>
 </body>
 </html>
