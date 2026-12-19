@@ -41,7 +41,7 @@ import { loadSecret, saveSecret, forgetSecret, keepStorage, keepRecordAside, loc
 import { decompress } from './compress.js'
 import { SWAPS, swapName, swapUrl, codeFrom, codesFrom, codeParams, withCodes } from './onramp.js'
 
-const APP_VERSION = '2.03'
+const APP_VERSION = '2.04'
 const APP_BASE = location.pathname.replace(/[^/]*$/, '')
 
 const WIF_KEY = 'p2:wallet:wif'
