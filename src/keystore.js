@@ -1,3 +1,5 @@
+import { toHex, fromHex } from '../impl/js/bytes.mjs'
+
 const DB = 'pharlap2-keys'
 const STORE = 'keys'
 export const WALLET = 'wallet'
@@ -61,4 +63,40 @@ export async function keepStorage() {
     if (await navigator.storage.persisted()) return true
     return await navigator.storage.persist()
   } catch { return null }
+}
+
+const PASS_ROUNDS = 600000
+const LOCKED = 'passphrase:'
+
+async function passKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFKD')), 'PBKDF2', false, ['deriveKey'])
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PASS_ROUNDS }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+}
+
+export async function lockText(text, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12))
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await passKey(pass, salt), new TextEncoder().encode(text)))
+  return LOCKED + [salt, iv, ct].map(toHex).join('.')
+}
+
+export const isLocked = (text) => typeof text === 'string' && text.startsWith(LOCKED)
+
+export async function unlockText(text, pass) {
+  const [salt, iv, ct] = text.slice(LOCKED.length).split('.').map(fromHex)
+  try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await passKey(pass, salt), ct)) }
+  catch { throw new Error("That is not this wallet's passphrase.") }
+}
+
+export async function lockSecret(secret, pass) {
+  return { wif: await lockText(JSON.stringify({ wif: secret.wif, words: secret.words }), pass), words: null }
+}
+
+export async function unlockSecret(secret, pass) {
+  const text = await unlockText(secret.wif, pass)
+  let s = null
+  try { s = JSON.parse(text) } catch { }
+  if (s == null || typeof s.wif !== 'string' || s.wif === '' || (s.words !== null && typeof s.words !== 'string')) {
+    throw new Error('The locked copy does not hold a wallet.')
+  }
+  return { wif: s.wif, words: s.words }
 }

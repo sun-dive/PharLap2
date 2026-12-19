@@ -10,6 +10,12 @@ else is locked bytes.
   profile files holds the AES key beside the sealed bytes, so it opens them; Safari alone keeps the AES key
   under one of its own, in the Keychain.
 
+A wallet made with a BIP39 passphrase is kept LOCKED under that passphrase inside the seal, so a copy of the
+profile files holds only locked bytes, and the wallet opens when the passphrase is typed. The lock is PrepSV's:
+PBKDF2-SHA256 at 600,000 rounds with a fresh salt, then AES-GCM, written `passphrase:<salt>.<iv>.<ciphertext>`.
+A passphrase cannot be added to existing words or a key, as it makes a different wallet, so a wallet without
+one is kept as before.
+
 ## WALLET
 
 ```ts
@@ -88,3 +94,73 @@ export async function keepStorage(): Promise<boolean | null>
 Ask the browser to keep this site's storage rather than evict it when the disk runs short. It covers all of the
 site's storage, localStorage too. Chromium grants it quietly to a site in use, Firefox asks once, Safari decides
 by its own rules. True when kept, false when refused, null where the browser cannot say.
+
+## PASS_ROUNDS
+
+```ts
+const PASS_ROUNDS = 600000
+```
+
+PBKDF2-SHA256 rounds for a passphrase, as PrepSV's. `test/passphrase.mjs` pins the number, opening a lock with a
+key worked out by a second PBKDF2.
+
+## LOCKED
+
+```ts
+const LOCKED = 'passphrase:'
+```
+
+The start of every locked text, PrepSV's form.
+
+## passKey
+
+```ts
+async function passKey(pass: string, salt: Uint8Array): Promise<CryptoKey>
+```
+
+The AES-GCM key a passphrase and salt make, non-extractable. The passphrase is NFKD-normalised first, as BIP39
+normalises it, so an accent typed either way gives the same key.
+
+## lockText
+
+```ts
+export async function lockText(text: string, pass: string): Promise<string>
+```
+
+`text` locked under `pass`, with a fresh salt and iv each time: `passphrase:<salt>.<iv>.<ciphertext>`, in hex.
+The same text locks differently every time.
+
+## isLocked
+
+```ts
+export const isLocked = (text: unknown): boolean =>
+```
+
+Whether a kept text is locked under a passphrase.
+
+## unlockText
+
+```ts
+export async function unlockText(text: string, pass: string): Promise<string>
+```
+
+The text a lock holds. A wrong passphrase fails AES-GCM's check and throws "That is not this wallet's passphrase."
+
+## lockSecret
+
+```ts
+export async function lockSecret(secret: Secret, pass: string): Promise<Secret>
+```
+
+A wallet's key and words locked together, so opening the wallet costs one passphrase check, not two. Returned in
+the shape every copy of a secret has, the locked text in `wif` and `words` null, so the seal and the plain copy
+keep it as they keep any other.
+
+## unlockSecret
+
+```ts
+export async function unlockSecret(secret: Secret, pass: string): Promise<Secret>
+```
+
+The key and words `lockSecret` locked. Throws on a wrong passphrase, and on a lock that holds something other
+than a wallet's secret.

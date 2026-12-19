@@ -37,7 +37,7 @@ import { readCorridor, postToNodeFeed,  } from './discussion.js'
 import { publishConfigBackup, resolveConfigBackup, mergeConfig } from './configBackup.js'
 import { emptyMarkerBackup, updateMarkerBackup, parseMarkerBackup, mergeMarkerBackups, markerTxIds, markerBackupFileName, heldTransactions,  } from './markerBackup.js'
 import { unwrapContentKey, decryptContent } from './contentCrypto.js'
-import { loadSecret, saveSecret, forgetSecret, keepStorage, UNREADABLE } from './keystore.js'
+import { loadSecret, saveSecret, forgetSecret, keepStorage, lockSecret, UNREADABLE } from './keystore.js'
 import { decompress } from './compress.js'
 import { SWAPS, swapName, swapUrl, codeFrom, codesFrom, codeParams, withCodes } from './onramp.js'
 
@@ -107,19 +107,19 @@ const wordsOrNull = (w) => (w != null && w.trim() !== '' ? w : null)
 
 const SEALED_FLAG = 'p2:wallet:sealed'
 
-async function keepSecret(k, w, seal = true) {
-  const wif = k.toWif()
+async function keepSecret(k, w, seal = true, pass = '') {
+  const kept = pass ? await lockSecret({ wif: k.toWif(), words: w }, pass) : { wif: k.toWif(), words: w }
   if (seal) {
     try {
-      await saveSecret({ wif, words: w })
+      await saveSecret(kept)
       keySealed = true
       try { localStorage.setItem(SEALED_FLAG, '1'); localStorage.removeItem(WIF_KEY); localStorage.removeItem(MNEMONIC_KEY) } catch { }
       return
     } catch { }
   }
   keySealed = false
-  localStorage.setItem(WIF_KEY, wif)
-  if (w != null) localStorage.setItem(MNEMONIC_KEY, w); else localStorage.removeItem(MNEMONIC_KEY)
+  localStorage.setItem(WIF_KEY, kept.wif)
+  if (kept.words != null) localStorage.setItem(MNEMONIC_KEY, kept.words); else localStorage.removeItem(MNEMONIC_KEY)
   if (seal) try { await forgetSecret(); localStorage.removeItem(SEALED_FLAG) } catch { }
 }
 

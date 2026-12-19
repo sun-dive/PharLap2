@@ -233,12 +233,14 @@ Set while this browser keeps a sealed key, so a load that cannot read the store 
 ## keepSecret
 
 ```ts
-async function keepSecret(k: Signer, w: string | null, seal = true): Promise<void>
+async function keepSecret(k: Signer, w: string | null, seal = true, pass = ''): Promise<void>
 ```
 
 Keep a wallet's secret: sealed, then its plain copies deleted. When this browser cannot keep it sealed, as plain
 copies, as before; a sealed copy of an earlier wallet is then removed if it can be, so it cannot come back in
-place of this one. `seal` false keeps the plain copies only and touches nothing sealed.
+place of this one. `seal` false keeps the plain copies only and touches nothing sealed. With `pass`, the wallet's
+BIP39 passphrase, every copy kept, sealed or plain, is the secret locked under it (`lockSecret`), never the key
+itself.
 
 At `try { localStorage.setItem(SEALED_FLAG, '1'); localStorage.removeItem(WIF_KEY); localStorage.remo...`:
 
