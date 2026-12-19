@@ -267,6 +267,29 @@ try {
   ok(await load() === 'wallet' && (await item('p2:wallet:importedFrom1')) == null, 'a wallet opens; nothing imported')
   ok(await item('p:wallet:wif') === 'not a key', 'the Phar Lap 1 item is unchanged')
   ok(await p1Untouched(), 'and was not written')
+
+  console.log('16 · Restore from seed phrase with a passphrase: PrepSV\'s wallet for those words, kept locked')
+  // BIP39's own test words. Each address and key is PrepSV's for them (prepsv.html fromWords, run in Node).
+  const TW = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+  const PP = { address: '12yH5TC7wt7vKrRmhfYNegvV5cKXxPMj6p', wif: 'L3JRyFgqxiDQtMXuJfeBFnydVGwmWnuvixaz4Xd7PUH5dpJhcxCF' }
+  const NOPP = { address: '1K6LZdwpKT5XkEZo2T2kW197aMXYbYMc4f', wif: 'KxU83MzcLXP1WJtoFJXMDMcN3z5ykAa9xLdFTDY5XpV4e6Zit9BA' }
+  await resetAll(); ok(await load() === 'wallet', 'a fresh wallet')
+  await ev(`document.getElementById('restoreSeed').value = ${JSON.stringify(TW)}, document.getElementById('restorePass').value = ${JSON.stringify('Café crème')}, 1`)
+  await click('#btnRestorePassShow')
+  ok(await ev("document.getElementById('restorePass').type") === 'text', 'Show shows the passphrase as typed')
+  await click('#btnRestoreSeed')
+  ok(await until(async () => (await address()) === PP.address), `the words and the passphrase open PrepSV's wallet for them, ${PP.address}`)
+  ok(await fieldVal('#restoreSeed') === '' && await fieldVal('#restorePass') === '', 'neither the words nor the passphrase is left in its field')
+  ok(await ev("document.getElementById('restorePass').type") === 'password', 'the passphrase field is masked again')
+  const locked = await openRecord('wallet')
+  ok(typeof locked?.wif === 'string' && locked.wif.startsWith('passphrase:') && locked.words === null, 'kept sealed, and locked under the passphrase inside the seal')
+  ok(!locked.wif.includes(PP.wif) && !locked.wif.includes('abandon'), 'the kept copy holds neither the key nor the words in the clear')
+  ok(JSON.stringify(await plain()) === '[null,null]' && await anyStorageHolds(PP.wif) === null && await anyStorageHolds('abandon') === null,
+     'no plain copy of either anywhere in localStorage')
+  ok(await revealWords() === TW && await showWif() === PP.wif, 'while it is open, Reveal and Show give its words and its key')
+  await ev(`document.getElementById('restoreSeed').value = ${JSON.stringify(TW)}, 1`); await click('#btnRestoreSeed')
+  ok(await until(async () => (await address()) === NOPP.address), `the same words with no passphrase open a different wallet, ${NOPP.address}`)
+  ok((await openRecord('wallet'))?.wif === NOPP.wif, 'kept sealed as before, not locked')
 } catch (e) { fail++; console.log('  ✗ stopped: ' + e.message) }
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [key-seal-browser · the sealed key in Chromium]`)

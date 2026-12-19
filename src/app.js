@@ -320,9 +320,9 @@ async function switchToWatch(watchPubKeyHex) {
   restoreTokens()
 }
 
-async function switchWallet(k, recover, mnemonic) {
+async function switchWallet(k, recover, mnemonic, pass = '') {
   const w = wordsOrNull(mnemonic)
-  await keepSecret(k, w)
+  await keepSecret(k, w, true, pass)
   store.clear()
   useKey(k, w)
   renderTokens()
@@ -358,6 +358,17 @@ function hideWif() {
   el.type = 'password'
   el.value = ''
   $('btnWifShow').textContent = '👁 Show'
+}
+
+function hidePass(inputId, buttonId) {
+  ($(inputId)).type = 'password'
+  $(buttonId).textContent = '👁 Show'
+}
+
+function togglePass(inputId, buttonId) {
+  if (($(inputId)).type === 'text') { hidePass(inputId, buttonId); return }
+  ;($(inputId)).type = 'text'
+  $(buttonId).textContent = '🙈 Hide'
 }
 
 function hideSeed() {
@@ -4665,11 +4676,14 @@ async function init() {
   $('btnRestoreSeed').onclick = async () => {
     let k
     const phrase = val('restoreSeed').trim().replace(/\s+/g, ' ')
-    try { k = keyFromMnemonic(phrase) } catch { setStatus('Invalid seed phrase — check the words and order.', 'error'); return }
+    const pass = ($('restorePass')).value
+    try { k = keyFromMnemonic(phrase, pass) } catch { setStatus('Invalid seed phrase — check the words and order.', 'error'); return }
     ;($('restoreSeed')).value = ''
-    await switchWallet(k, true, phrase)
+    hidePass('restorePass', 'btnRestorePassShow'); ($('restorePass')).value = ''
+    await switchWallet(k, true, phrase, pass)
     markBackedUp()
   }
+  $('btnRestorePassShow').onclick = () => togglePass('restorePass', 'btnRestorePassShow')
   $('btnWatchLoad').onclick = async () => {
     const pk = val('watchPubKey')
     try { compressedPubKeyHex(pk) } catch { setStatus('Enter a valid public key (33- or 65-byte hex) from your offline wallet.', 'error'); return }

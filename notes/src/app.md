@@ -516,12 +516,13 @@ no usable IndexedDB: nothing sealed there
 ## switchWallet
 
 ```ts
-async function switchWallet(k: Signer, recover: boolean, mnemonic?: string): Promise<void>
+async function switchWallet(k: Signer, recover: boolean, mnemonic?: string, pass = ''): Promise<void>
 ```
 
 Switch the active wallet. The local token store is a CACHE belonging to the previous wallet, so clear it
 and (on a restore) rebuild this wallet's holdings: from its token backup first, its history only for what the
-backup does not hold. A fresh random wallet has nothing to recover.
+backup does not hold. A fresh random wallet has nothing to recover. `pass` is the wallet's BIP39 passphrase,
+which keeps it locked under it (`keepSecret`).
 
 At `const w = wordsOrNull(mnemonic)`:
 
@@ -565,6 +566,23 @@ function hideWif(): void
 ```
 
 Take the WIF out of the page and reset the toggle to "Show".
+
+## hidePass
+
+```ts
+function hidePass(inputId: string, buttonId: string): void
+```
+
+Mask a passphrase field again and reset its toggle to "Show".
+
+## togglePass
+
+```ts
+function togglePass(inputId: string, buttonId: string): void
+```
+
+Show or mask what was typed in a passphrase field, so it can be checked before it is used: a passphrase typed
+wrong opens a different, empty wallet.
 
 ## hideSeed
 
