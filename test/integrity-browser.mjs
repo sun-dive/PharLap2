@@ -90,7 +90,15 @@ const ev = async e => {
 const event = method => new Promise(res => waiters.push({ method, res }))
 await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable')
 async function go(url) { const loaded = event('Page.loadEventFired'); await send('Page.navigate', { url }); await loaded }
-async function walletShown(tries = 100) { for (let i = 0; i < tries; i++) { await sleep(100); if ((await ev("document.getElementById('address')?.textContent ?? ''")) !== '') return true } return false }
+/** The wallet shown. A first visit offers a passphrase before the wallet is made: answered with none. */
+async function walletShown(tries = 100) {
+  for (let i = 0; i < tries; i++) {
+    await sleep(100)
+    await ev("document.querySelector('.modal .nw-make')?.click(), 1")
+    if ((await ev("document.getElementById('address')?.textContent ?? ''")) !== '') return true
+  }
+  return false
+}
 const shown = () => ev("({ version: document.getElementById('appVersion')?.textContent ?? '', message: !document.getElementById('startFailed').hidden, loading: !document.getElementById('status').hidden })")
 const loadScanner = (base, hash) => ev(`new Promise(res => { const s = document.createElement('script'); s.src = ${JSON.stringify(base + 'jsqr.min.js')}; s.integrity = ${JSON.stringify(hash)}; s.onload = () => res(typeof window.jsQRlib); s.onerror = () => res('refused'); document.head.append(s) })`)
 

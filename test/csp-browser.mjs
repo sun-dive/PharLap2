@@ -79,7 +79,15 @@ await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable'
 await send('Page.addScriptToEvaluateOnNewDocument', { source: "window.__refused = []; document.addEventListener('securitypolicyviolation', e => window.__refused.push(e.violatedDirective + ' ' + e.blockedURI))" })
 
 async function go(url) { const loaded = event('Page.loadEventFired'); await send('Page.navigate', { url }); await loaded }
-async function walletShown() { for (let i = 0; i < 100; i++) { await sleep(100); if ((await ev("document.getElementById('address')?.textContent ?? ''")) !== '') return true } return false }
+/** The wallet shown. A first visit offers a passphrase before the wallet is made: answered with none. */
+async function walletShown() {
+  for (let i = 0; i < 100; i++) {
+    await sleep(100)
+    await ev("document.querySelector('.modal .nw-make')?.click(), 1")
+    if ((await ev("document.getElementById('address')?.textContent ?? ''")) !== '') return true
+  }
+  return false
+}
 const evGesture = async e => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true, userGesture: true })).result?.result?.value
 /** The probe: a publisher's file whose script, if it runs, names its tab with what it reached of this site's storage. */
 const probeSvg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><script>var r = 'ran'; try { r += ' storage:' + localStorage.length } catch (e) { r += ' storage-denied' } window.name = r</script></svg>"

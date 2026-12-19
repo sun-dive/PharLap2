@@ -191,10 +191,11 @@ Derive the wallet private key from a BIP-39 phrase (BIP-32 at the fixed path). T
 ## newSeedWallet
 
 ```ts
-function newSeedWallet(): { mnemonic: string; key: Signer }
+function newSeedWallet(pass = ''): { mnemonic: string; key: Signer; pass: string }
 ```
 
-Make a fresh seed wallet: a 12-word phrase + the key it derives.
+Make a fresh seed wallet: a 12-word phrase + the key it derives with `pass`, its BIP39 passphrase (none when
+empty). Called only by askNewWallet, so every new wallet is offered a passphrase first.
 
 At `const mnemonic = bip39.fromEntropy(crypto.getRandomValues(new Uint8Array(16)))`:
 
@@ -417,9 +418,9 @@ At `try { await setAside(mine.key, mine.words, readable, mine.pass ?? '') } catc
 
 never lost: opened as it is
 
-At `const fresh = newSeedWallet()`:
+At `const fresh = await askNewWallet()`:
 
-first run: a recoverable phrase
+first run: a recoverable phrase, its passphrase offered first, so the wallet is made with it
 
 ### loadWallet › opened
 
@@ -460,6 +461,18 @@ names its address, it can also be restored, as itself only: from its WIF, or fro
 typed above, and anything that opens a different wallet is refused. Opened either way, its locked copy is kept as
 it is. "Start a new wallet instead", after a second tap, keeps it aside still locked (keepLockedAside), never
 deleted, and only then makes the new one. The passphrase is taken as typed, never trimmed: it is part of the key.
+
+## askNewWallet
+
+```ts
+function askNewWallet(cancelable = false): Promise<{ mnemonic: string; key: Signer; pass: string } | null>
+```
+
+Every new wallet is offered a BIP39 passphrase before it is made, as it is part of the wallet and cannot be added
+later: the first one on a first visit, New wallet, leaving watch-only, and "Start a new wallet instead" in either
+dialog. PrepSV's words: "Set a passphrase: strongly advised", typed twice, each with a Show button, "Leave both
+empty for no passphrase." Two different passphrases are refused, and nothing is made. Null when cancelled, which
+only New wallet and leaving watch-only offer; the other three have a wallet to make.
 
 ## markBackedUp
 
@@ -643,7 +656,8 @@ watch-only → no secret
 function showSeedModal(mnemonic: string, opts: { gated?: boolean; intro?: string; onDone?: () => void } = {}): void
 ```
 
-Force the backup moment when a new seed wallet is created: show the 12 words, numbered, with a warning.
+Force the backup moment when a new seed wallet is created: show the 12 words, numbered, with a warning. A wallet
+with a passphrase says so here too, highlighted: the words alone open a different, empty wallet.
 
 ## OWN_CODE_KEY
 

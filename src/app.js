@@ -95,9 +95,9 @@ function keyFromMnemonic(phrase, passphrase = '') {
   return Signer.fromSeed(bip39.toSeed(m, passphrase), DERIVATION_PATH)
 }
 
-function newSeedWallet() {
+function newSeedWallet(pass = '') {
   const mnemonic = bip39.fromEntropy(crypto.getRandomValues(new Uint8Array(16)))
-  return { mnemonic, key: keyFromMnemonic(mnemonic) }
+  return { mnemonic, key: keyFromMnemonic(mnemonic, pass), pass }
 }
 
 let words = null
@@ -225,8 +225,8 @@ async function loadWallet() {
     return { key: p1.key, words: w, then: null }
   }
   if (mine != null) return opened(mine, kept)
-  const fresh = newSeedWallet()
-  await keepSecret(fresh.key, fresh.mnemonic, readable)
+  const fresh = await askNewWallet()
+  await keepSecret(fresh.key, fresh.mnemonic, readable, fresh.pass)
   return { key: fresh.key, words: fresh.mnemonic, then: null }
 
   async function opened(m, sealed) {
@@ -271,10 +271,10 @@ function askForUnreadable(why, p1) {
       } catch { err.textContent = 'Those are not 12 valid words or a valid WIF.'; err.hidden = false }
     })
     const startNew = overlay.querySelector('.unr-new')
-    startNew.addEventListener('click', () => {
+    startNew.addEventListener('click', async () => {
       if (startNew.dataset.sure !== '1') { startNew.dataset.sure = '1'; startNew.textContent = 'Yes, replace the saved wallet'; return }
-      const fresh = newSeedWallet()
-      done({ key: fresh.key, words: fresh.mnemonic, then: 'fresh' })
+      const fresh = await askNewWallet()
+      done({ key: fresh.key, words: fresh.mnemonic, pass: fresh.pass, then: 'fresh' })
     })
     document.body.append(overlay)
   })
@@ -334,11 +334,48 @@ function askForPassphrase(kept) {
     startNew.addEventListener('click', async () => {
       if (startNew.dataset.sure !== '1') { startNew.dataset.sure = '1'; startNew.textContent = 'Yes, keep this wallet aside and start a new one'; return }
       try { await keepLockedAside(kept) } catch { say('This browser would not keep this wallet aside, so nothing has been changed.'); return }
-      const fresh = newSeedWallet()
-      done({ key: fresh.key, words: fresh.mnemonic, then: 'fresh' })
+      const fresh = await askNewWallet()
+      done({ key: fresh.key, words: fresh.mnemonic, pass: fresh.pass, then: 'fresh' })
     })
     document.body.append(overlay)
     pass.focus()
+  })
+}
+
+function askNewWallet(cancelable = false) {
+  return new Promise(resolve => {
+    const field = (n, hint) => `<div class="grid2"${n === 2 ? ' style="margin-top:6px"' : ''}><input class="nw-pass${n}" type="password" placeholder="${hint}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />` +
+      `<button class="secondary nw-show${n}">👁 Show</button></div>`
+    const overlay = document.createElement('div'); overlay.className = 'modal'
+    overlay.innerHTML =
+      '<div class="modal-box" style="max-width:460px">' +
+      '<div class="modal-head"><span>🔑 Your new wallet</span></div>' +
+      '<p style="font-size:13px;margin:0 0 6px"><b>Set a passphrase: strongly advised</b></p>' +
+      '<p style="font-size:13px;margin:0 0 10px">With a passphrase, this device asks for it before the wallet opens, and the 12 words alone open nothing. ' +
+      'You need the words and the passphrase to open the wallet anywhere. Write it down too: if you forget it, the coins are gone.</p>' +
+      field(1, 'Passphrase') + field(2, 'Passphrase again') +
+      '<p class="muted" style="font-size:12px;margin:6px 0 0">Leave both empty for no passphrase.</p>' +
+      '<p class="nw-err" style="font-size:13px;color:#e5484d;margin:6px 0 0" hidden></p>' +
+      '<div class="row" style="margin-top:12px"><button class="nw-make">Make my wallet</button>' +
+      (cancelable ? '<button class="secondary nw-cancel">Cancel</button>' : '') + '</div>' +
+      '</div>'
+    const p1 = overlay.querySelector('.nw-pass1'), p2 = overlay.querySelector('.nw-pass2')
+    const err = overlay.querySelector('.nw-err')
+    const done = (r) => { p1.value = ''; p2.value = ''; overlay.remove(); resolve(r) }
+    for (const n of [1, 2]) {
+      const input = overlay.querySelector(`.nw-pass${n}`), show = overlay.querySelector(`.nw-show${n}`)
+      show.addEventListener('click', () => {
+        const hidden = input.type === 'password'
+        input.type = hidden ? 'text' : 'password'; show.textContent = hidden ? '🙈 Hide' : '👁 Show'
+      })
+    }
+    overlay.querySelector('.nw-make').addEventListener('click', () => {
+      if (p1.value !== p2.value) { err.textContent = 'The two passphrases are not the same.'; err.hidden = false; return }
+      done(newSeedWallet(p1.value))
+    })
+    overlay.querySelector('.nw-cancel')?.addEventListener('click', () => done(null))
+    document.body.append(overlay)
+    p1.focus()
   })
 }
 
@@ -478,6 +515,7 @@ function showSeedModal(mnemonic, opts = {}) {
     `<div class="modal-head"><span>🔑 Your new seed phrase</span>${closeBtn}</div>` +
     intro +
     '<p class="muted" style="font-size:13px;margin:0 0 10px">Write these 12 words down, in order, and keep them secret &amp; safe. <b>Anyone with them controls this wallet</b>, and if you lose them with no backup it <b>cannot be recovered</b>.</p>' +
+    (keyLocked ? '<p style="font-size:13px;margin:0 0 10px;color:#eab300;font-weight:600">This wallet also has a passphrase. You need the words and the passphrase to open it anywhere else.</p>' : '') +
     `<div class="seed-grid">${words.map((w, i) => `<div class="seed-word"><span class="seed-num">${i + 1}</span> ${escapeHtml(w)}</div>`).join('')}</div>` +
     `<div class="row" style="margin-top:12px"><button class="seed-copy">Copy phrase</button><button class="secondary seed-done">${doneLabel}</button></div>` +
     '</div>'
@@ -4744,10 +4782,13 @@ async function init() {
   $('btnCheckUpdates').onclick = () => void onCheckUpdates()
   $('btnNewWallet').onclick = async () => {
     if (!confirm('Replace the current wallet with a new one? Back up the current wallet first (its seed phrase / WIF is above) — it will be replaced.')) return
-    const { mnemonic, key } = newSeedWallet()
-    await switchWallet(key, false, mnemonic)
-    setStatus('New wallet created — back up your seed phrase!', 'ok')
-    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(mnemonic)
+    const fresh = await askNewWallet(true)
+    if (fresh == null) return
+    await switchWallet(fresh.key, false, fresh.mnemonic, fresh.pass)
+    setStatus(fresh.pass
+      ? 'Your wallet is made and open, with a passphrase. You need the words and the passphrase to open it anywhere else.'
+      : 'New wallet created — back up your seed phrase!', 'ok')
+    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(fresh.mnemonic)
   }
   $('btnRestore').onclick = async () => {
     let k
@@ -4775,10 +4816,11 @@ async function init() {
   }
   $('btnWatchExit').onclick = async () => {
     if (!confirm('Leave watch-only mode? This creates a fresh local wallet on this device (your watched wallet is unaffected — re-load it any time with its public key).')) return
-    const { mnemonic, key } = newSeedWallet()
-    await switchWallet(key, false, mnemonic)
+    const fresh = await askNewWallet(true)
+    if (fresh == null) return
+    await switchWallet(fresh.key, false, fresh.mnemonic, fresh.pass)
     setStatus('Exited watch-only — a fresh local wallet was created. Back up its seed phrase.', 'ok')
-    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(mnemonic)
+    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(fresh.mnemonic)
   }
   $('btnSendBsv').onclick = () => void onSendBsv()
   $('btnSendBsvExport').onclick = () => void onSendBsvExport()
@@ -4858,7 +4900,7 @@ async function init() {
 
   if (loaded?.then === 'recover') await switchWallet(loaded.key, true, loaded.words ?? undefined)
   if (loaded?.then === 'fresh') {
-    await switchWallet(loaded.key, false, loaded.words ?? undefined)
+    await switchWallet(loaded.key, false, loaded.words ?? undefined, loaded.pass ?? '')
     localStorage.removeItem(BACKED_UP_KEY); showSeedModal(loaded.words ?? '')
   }
   if (loaded?.then === 'import') {
