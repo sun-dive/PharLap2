@@ -1,0 +1,141 @@
+# src/foenxyzBuilder.js
+
+foenxyz's spends, beta 5 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
+`editionBuilder.js`): the token's input first, then the wallet's coins; the covenant's outputs, the spender's own after
+them, the change last; the unlock sized for the fee; the frame's digest fitted; the unlock made over the final
+transaction; the coins signed last. The token in each output is the one spent, copied, its changed fields written in
+place (`withFoenxyzFields`); only the first egg is written whole (`foenxyzScript`). Transactions are version 2, as
+every covenant spend here is (Chronicle's rules).
+
+Bitcoin BASIC 1.4 beta's frame signs only a digest that fits (`foenxyzDigestFits`), so before the unlock is made, the
+first coin's nSequence is counted down from ffffffff until the covenant's digest fits. The fee is set first, since
+the outputs are in the digest, and the coins are signed after, since their sequence is too.
+
+The builder writes what each spend writes and leaves every rule to the covenant: a lock time too early, a fee of 0 at
+a burst, a price below 0 are built and refused by the covenant when judged. It refuses only what it cannot write: a
+token that is not one, a spend of the other phase (whose fields the token does not have), a payment of 0 sats, a
+header that is not 80 bytes, an input the spend needs and was not given.
+
+`test/foenxyz-builder.mjs` holds it to the compiler (its unlocks and its frame's rule, from `test/foenxyz-vectors.json`)
+and has jetmora's SV interpreter judge every spend: the covenant test's spends, each forbidden one refused, and one
+life in order.
+
+## INPUTS
+
+```ts
+const INPUTS: [name: string, kind: 'number' | 'bytes'][]
+```
+
+The covenant's INPUT line, in its order: what every spend pushes. A spend that does not use one pushes nothing for it.
+
+## FOENXYZ_SPEND
+
+```ts
+export const FOENXYZ_SPEND = { replicate: 1, transfer: 2, hatch: 3, burn: 4, price: 5, buy: 6, advance: 7, burst: 8 }
+```
+
+The spend numbers the covenant reads from its first input.
+
+## scriptNumber
+
+```ts
+function scriptNumber(n: number, name: string): number[]
+```
+
+A number as Script writes it, its shortest form: little-endian, the top bit of the last byte the sign; 0 is no bytes.
+
+## push
+
+```ts
+function push(data: ArrayLike<number>): number[]
+```
+
+A push of any length, as the compiler writes one: OP_0 for none, then a direct push, PUSHDATA1, PUSHDATA2, PUSHDATA4.
+A byte from 1 to 16 is a direct push, not OP_1 to OP_16, so the unlock is the compiler's byte for byte.
+
+## foenxyzUnlock
+
+```ts
+export function foenxyzUnlock({ sig, inputs, spenderOutputs, preimage }): Uint8Array
+```
+
+A spend's unlocking script, bottom first, as the compiler's covenantUnlock writes it: the signature (empty for a
+replicate or a buy, which anyone may make), each input, the spender's outputs serialized, the preimage.
+
+## foenxyzDigestFits
+
+```ts
+export const foenxyzDigestFits = (digest: Uint8Array): boolean =>
+```
+
+Whether the frame signs a spend whose digest (HASH256 of its preimage) is this: its first byte 01 to 7f, or 00 before
+one from 80, and its last 00 to 7e. The frame writes the signature's s from the digest's own bytes, and DER takes only
+these.
+
+## fitFoenxyzDigest
+
+```ts
+export function fitFoenxyzDigest(tx: Tx, lockBytes: Uint8Array, satoshis: number): number
+```
+
+Counts the first coin's nSequence down from ffffffff until the token input's digest fits; returns the tries, about
+four on average. A sequence that high has BIP 68's disable bit set, so no relative lock time is made.
+
+## unlockFoenxyzSpend
+
+```ts
+export function unlockFoenxyzSpend(tx: Tx, { lockBytes, satoshis, inputs, covenantOutputs, signer, forSizing }): Uint8Array
+```
+
+The token input's unlock over the transaction as it stands: the preimage (SIGHASH_ALL | FORKID), the holder's
+signature when the spend is signed (73 zero bytes when sizing, the longest a signature runs), and the outputs after the
+covenant's own as the spender's.
+
+## hatchTraits
+
+```ts
+export function hatchTraits(traits: Uint8Array, header: Uint8Array): Uint8Array
+```
+
+The phoenix's traits from its egg's and its block's header, as the covenant works them out: the first 20 bytes of
+SHA-256 of the block's hash, their high halves then their low halves, one for each trait; below 5 a step down, from 11
+a step up, none between; never below 0 or above 126.
+
+## payTo
+
+```ts
+function payTo(value: number, pub: Uint8Array): { value: number; script: Uint8Array }
+```
+
+An output paying a key's address, as the covenant's PAY writes it. Refuses a payment below 1 sat, which the network
+would refuse.
+
+## SPENDS
+
+```ts
+const SPENDS: Record<string, { phase, signed, notBefore, inputs, outputs }>
+```
+
+Each spend as the covenant states it: the phase it spends (none for a transfer, which spends either), whether the
+holder signs, whether it waits for a lock time (its token's input then not final, the transaction locked to the time),
+the inputs it pushes, and the outputs it writes from the token's own fields.
+
+## buildFoenxyzSpendTx
+
+```ts
+export async function buildFoenxyzSpendTx(opts): Promise<{ tx, txId, tokenVouts, changeVout }>
+```
+
+A spend of a token: `spend`, its name; `token`, `{ txId, outputIndex, satoshis, lockBytes }`; `key`, the wallet's,
+which pays and, for a signed spend, signs; `funding`, its coins; and as the spend needs them `newHolderPubKey` (a
+replicate's or a buy's new holder, the wallet's own unless given; a transfer's, always given), `lockTime`, `header`,
+`newPrice`, `newFee`, `newReward`. A transfer adds the wallet's 1-sat notice to the new holder at output 1, as Phar Lap
+2's BRC-226 transfer does. `tokenVouts` are the outputs holding a token.
+
+## buildFoenxyzMintTx
+
+```ts
+export async function buildFoenxyzMintTx(opts): Promise<{ tx, txId, tokenVouts, changeVout }>
+```
+
+The first egg: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the wallet's coins.

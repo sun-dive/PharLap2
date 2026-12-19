@@ -1,0 +1,345 @@
+// © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
+/**
+ * foenxyz's spends, beta 5 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
+ * the token first, the wallet's coins, the covenant's outputs, the spender's own, the change last; the unlock sized for
+ * the fee, the frame's digest fitted by counting the first coin's nSequence down, the unlock made over the final
+ * transaction, the coins signed last. Every spend is judged by jetmora's SV interpreter (basic/test/spend-sv.php, run as
+ * it is): the token's input, and for a spend the wallet built, each coin's too.
+ *
+ *   1 · the unlock as the compiler writes it, and the frame's verdict on a digest (test/foenxyz-vectors.json)
+ *   2 · every spend the wallet builds, in the covenant test's shapes, accepted, and its fee measured from its bytes
+ *   3 · every forbidden spend refused: an accepted spend with one thing changed, its digest fitted and its unlock made
+ *       again by this wallet's own code (unchanged, the same bytes as the builder's), so the covenant's rule refuses it,
+ *       not the frame; or a spend the builder was asked for that the covenant does not allow
+ *   4 · one life in order: the first egg minted, replicated, given, hatched, priced, bought, advanced, burst into an egg,
+ *       that egg replicated and burned, each spend spending the token the one before made
+ *   5 · what the builder will not write
+ *
+ *   node test/foenxyz-builder.mjs [jetmora's basic/test/spend-sv.php]
+ */
+import { link } from './link.mjs'
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { Signer } from '../impl/js/signer.mjs'
+import { Tx, preimage, dsha256 } from '../impl/js/transaction.mjs'
+import { fromHex, toHex, reversed, readU32LE } from '../impl/js/bytes.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+let pass = 0, fail = 0
+const ok = (c, w) => { c ? pass++ : (fail++, console.log(`  ✗ ${w}`)) }
+
+// ⚠ NOT IN THE REPOSITORY — the vectors are local, and the judge is jetmora's. ⇒ SKIP loudly rather than pass silently.
+const skip = (why) => { console.log(`⚪  SKIPPED  [foenxyz spends · ${why}]`); process.exit(0) }
+let V = null
+try { V = JSON.parse(readFileSync(join(HERE, 'foenxyz-vectors.json'), 'utf8')) } catch {}
+if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 5 source>')
+const JUDGE = resolve(process.argv[2] ?? join(HERE, '..', '..', 'jetmora', 'basic', 'test', 'spend-sv.php'))
+if (!existsSync(JUDGE)) skip(`jetmora's judge is not at ${JUDGE}: node test/foenxyz-builder.mjs <spend-sv.php>`)
+try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not installed, and the judge is PHP') }
+const judge = (cases) => JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+
+const tmp = mkdtempSync(join(tmpdir(), 'fxb-'))
+for (const m of ['foenxyzBuilder', 'foenxyz']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
+const B = await import(pathToFileURL(join(tmp, 'foenxyzBuilder.mjs')).href)
+const F = await import(pathToFileURL(join(tmp, 'foenxyz.mjs')).href)
+const tryIt = async (f) => { try { return await f() } catch (e) { return e } }
+
+// ── 1 · THE UNLOCK AND THE FRAME, AS THE COMPILER WRITES THEM ────────────────────────────────────────────────────────
+{
+  const fromJson = (x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, typeof v === 'string' ? fromHex(v) : v]))
+  let same = 0
+  for (const u of V.unlocks) {
+    const mine = await tryIt(() => toHex(B.foenxyzUnlock({ sig: fromHex(u.sig), inputs: fromJson(u.inputs), spenderOutputs: fromHex(u.spenderOutputs), preimage: fromHex(u.preimage) })))
+    if (mine === u.unlock) same++; else console.log(`  ✗ unlocked differently: ${u.name}${mine instanceof Error ? ` (${mine.message})` : ''}`)
+  }
+  ok(same === V.unlocks.length, `★★★ every spend's unlock written byte for byte as ${V.basic} writes it: all ${V.unlocks.length} shapes`)
+  ok(V.layout.signed === true && V.layout.inputs.join() === 'spend,newHolder,lockTime,header,newPrice,newFee,newReward',
+     'the covenant is signed and takes its seven inputs in this order')
+  const agree = V.fits.filter((f) => B.foenxyzDigestFits(fromHex(f.digest)) === f.fits).length
+  ok(agree === V.fits.length && V.fits.some((f) => f.fits) && V.fits.some((f) => !f.fits),
+     `★★ the frame's rule on a digest, as the compiler's: ${agree} of ${V.fits.length}, at and around every edge`)
+}
+
+// ── the tokens and the keys ──────────────────────────────────────────────────────────────────────────────────────
+const keyOf = (n) => Signer.fromPrivateKey(new Uint8Array(32).fill(n))
+const pub = (k) => k.publicKey()
+const HOLDER = keyOf(1), OWNER = keyOf(2), BUYER = keyOf(3), STRANGER = keyOf(9)
+// block 979,171's header: the hatch's dice and its clock
+const HEADER = fromHex('00e0ca206aebc02ad1195fb209d2ca4fba5a6affeda99b31d3a49f0c000000000000000088a5e0186e9fe4d14a6ade77ded17ba7b39785cef29e8a6dc79be6aa592ee6ab8e2c1a6bd4fe181838b5badb')
+const T = readU32LE(HEADER, 68)
+const sha = (s) => Uint8Array.from(createHash('sha256').update(s).digest())
+const PREV = sha('the transaction the token sits in')          // as its bytes run in an outpoint
+const PREV_ID = toHex(reversed(PREV))                            // as a txid is displayed
+const BORN = sha('the transaction an egg was replicated in')
+const Z32 = new Uint8Array(32)
+const PLAIN = new Uint8Array(40).fill(63)
+const L = T - 2040                                               // a hatch's earliest lock time: the block's time less 34 minutes
+const H = L + 600                                                // when the birds here hatched
+const RECYCLE = H + 1814400
+const egg = { phase: 1, owner: pub(OWNER), holder: pub(HOLDER), fee: 500, reward: 200, traits: PLAIN, generation: 1, born: Z32, laid: T - 86400, stage: 0 }
+const bird = { phase: 2, owner: pub(OWNER), holder: pub(HOLDER), price: 0, traits: B.hatchTraits(PLAIN, HEADER), generation: 1, born: BORN, hatched: H, advanced: H, stage: 0 }
+const forSale = { ...bird, price: 5000 }
+ok(toHex(bird.traits) !== toHex(PLAIN) && bird.traits.every((t) => t >= 62 && t <= 64), "the header's dice move the traits, each a step at most")
+
+let coins = 0
+const coin = (satoshis = 100000) => ({ utxo: { txId: toHex(sha(`coin ${++coins}`)), outputIndex: 0, satoshis, script: '' } })
+const tokenOf = (state, txId = PREV_ID) => ({ txId, outputIndex: 0, satoshis: 1, lockBytes: F.foenxyzScript(state) })
+const OUTPUTS = { replicate: 4, buy: 2, burn: 0 }
+const SIGNED = new Set(['transfer', 'hatch', 'burn', 'price', 'advance', 'burst'])
+const NOT_BEFORE = new Set(['hatch', 'advance', 'burst'])
+
+/** A spend as the wallet builds it, and what it pushed: the inputs, the covenant's outputs, who signed. */
+async function build(spend, state, key, o = {}) {
+  const token = o.token ?? tokenOf(state)
+  const funding = [coin()]
+  const r = await B.buildFoenxyzSpendTx({ spend, token, key, funding, ...o })
+  const inputs = { spend: B.FOENXYZ_SPEND[spend] }
+  if (['replicate', 'buy', 'transfer'].includes(spend)) inputs.newHolder = o.newHolderPubKey ?? pub(key)
+  for (const k of ['lockTime', 'header', 'newPrice', 'newFee', 'newReward']) if (o[k] != null) inputs[k] = o[k]
+  return { ...r, spend, key, token, funding, inputs, covenantOutputs: OUTPUTS[spend] ?? 1, signer: SIGNED.has(spend) ? key : null }
+}
+
+/** The spend again, with one thing changed, then its digest fitted and its unlock made by the wallet's own code. */
+function again(r, change = () => {}) {
+  const t = { tx: Tx.parse(r.tx.serialize()), lock: Uint8Array.from(r.token.lockBytes), bond: r.token.satoshis, inputs: { ...r.inputs }, signer: r.signer }
+  change(t)
+  B.fitFoenxyzDigest(t.tx, t.lock, t.bond)
+  t.tx.inputs[0].script = B.unlockFoenxyzSpend(t.tx, { lockBytes: t.lock, satoshis: t.bond, inputs: t.inputs, covenantOutputs: r.covenantOutputs, signer: t.signer })
+  return t
+}
+const withOut = (t, i, changes) => { t.tx.outputs[i].script = F.withFoenxyzFields(t.tx.outputs[i].script, changes) }
+/** The token spent is another (a phoenix where an egg should be), its outputs written from it as the spend writes them. */
+const asToken = (t, state, outs) => { t.lock = F.foenxyzScript(state); for (const [i, changes] of outs) t.tx.outputs[i].script = F.withFoenxyzFields(t.lock, changes) }
+
+const cases = []
+const accepted = (kind, name, r) => cases.push({ kind, name, want: true, r, tx: r.tx, lock: r.token.lockBytes, bond: r.token.satoshis })
+const refusedAsBuilt = (kind, name, r) => cases.push({ kind, name, want: false, tx: r.tx, lock: r.token.lockBytes, bond: r.token.satoshis })
+const changed = new Set()
+const refused = (kind, name, r, change) => {
+  changed.add(r)
+  const t = again(r, change)
+  cases.push({ kind, name, want: false, tx: t.tx, lock: t.lock, bond: t.bond })
+}
+
+// replicate (1): anyone, from an egg
+const rep = await build('replicate', egg, BUYER)
+accepted('replicate', 'replicate', rep)
+accepted('replicate', 'replicate an egg that has moved (born kept)', await build('replicate', { ...egg, born: BORN }, BUYER))
+refused('replicate', 'replicate: the fee one sat short', rep, (t) => { t.tx.outputs[2].value -= 1 })
+refused('replicate', 'replicate: the reward one sat short', rep, (t) => { t.tx.outputs[3].value -= 1 })
+refused('replicate', 'replicate: the fee to someone else', rep, (t) => { t.tx.outputs[2].script = BUYER.lockingScript() })
+refused('replicate', 'replicate: the new egg for another key', rep, (t) => withOut(t, 1, { holder: pub(OWNER) }))
+refused('replicate', 'replicate: born as the txid is displayed', rep, (t) => withOut(t, 0, { born: reversed(PREV) }))
+refused('replicate', 'replicate: the egg back changed', rep, (t) => withOut(t, 0, { holder: pub(BUYER) }))
+refused('replicate', 'replicate a phoenix', rep, (t) => asToken(t, bird, [[0, { born: BORN }], [1, { holder: pub(BUYER), born: Z32 }]]))
+
+// transfer (2): its holder, free
+const give = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER) })
+const giveBird = await build('transfer', forSale, HOLDER, { newHolderPubKey: pub(BUYER) })
+accepted('transfer', 'transfer an egg', give)
+accepted('transfer', 'transfer a phoenix for sale (its price back to 0)', giveBird)
+refused('transfer', 'transfer: signed by a stranger', give, (t) => { t.signer = STRANGER })
+refused('transfer', 'transfer: not signed', give, (t) => { t.signer = null })
+refused('transfer', 'transfer: the price kept', giveBird, (t) => withOut(t, 0, { price: 5000 }))
+refused('transfer', 'transfer: born left at zero', give, (t) => withOut(t, 0, { born: Z32 }))
+
+// hatch (3): its holder, from its block's time less 34 minutes, with that block's header
+const toHatch = { ...egg, born: BORN }
+const hatch = await build('hatch', toHatch, HOLDER, { header: HEADER, lockTime: L })
+const stepOff = Uint8Array.from(bird.traits); stepOff[7] += 1
+accepted('hatch', 'hatch', hatch)
+accepted('hatch', 'hatch an egg that never moved: the transaction it sits in is its birth', await build('hatch', egg, HOLDER, { header: HEADER, lockTime: L }))
+accepted('hatch', 'hatch a bred egg (traits already off plain)', await build('hatch', { ...toHatch, traits: PLAIN.map((_, i) => [0, 1, 125, 126, 63][i % 5]) }, HOLDER, { header: HEADER, lockTime: L }))
+accepted('hatch', 'hatch at a later lock time', await build('hatch', toHatch, HOLDER, { header: HEADER, lockTime: L + 86400 }))
+refused('hatch', 'hatch: by a stranger', hatch, (t) => { t.signer = STRANGER })
+refusedAsBuilt('hatch', 'hatch: one second early', await build('hatch', toHatch, HOLDER, { header: HEADER, lockTime: L - 1 }))
+refused('hatch', 'hatch: a lock time stated that the real one does not reach', hatch, (t) => { t.tx.locktime = L - 1 })
+refused('hatch', 'hatch: a final sequence', hatch, (t) => { t.tx.inputs[0].sequence = 0xffffffff })
+refusedAsBuilt('hatch', 'hatch: a block from before its family was laid', await build('hatch', { ...toHatch, laid: T + 1 }, HOLDER, { header: HEADER, lockTime: L }))
+refused('hatch', 'hatch: the wrong traits (one a step off)', hatch, (t) => withOut(t, 0, { traits: stepOff }))
+refused('hatch', "hatch: the traits left as the parent's", hatch, (t) => withOut(t, 0, { traits: PLAIN }))
+refused('hatch', 'hatch a phoenix', hatch, (t) => asToken(t, bird, [[0, { phase: 2, traits: B.hatchTraits(bird.traits, HEADER), born: BORN, hatched: L, price: 0, advanced: L }]]))
+refused('hatch', 'hatch: a header of 79 bytes', hatch, (t) => { t.inputs.header = HEADER.slice(0, 79) })
+
+// burn (4): an egg only, its holder
+const burn = await build('burn', egg, HOLDER)
+accepted('burn', 'burn an egg', burn)
+refused('burn', 'burn a phoenix', burn, (t) => { t.lock = F.foenxyzScript(bird) })
+refused('burn', 'burn: by a stranger', burn, (t) => { t.signer = STRANGER })
+
+// price (5): its holder sets what the phoenix sells for
+const price = await build('price', bird, HOLDER, { newPrice: 5000 })
+accepted('price', 'price a phoenix', price)
+accepted('price', 'price back to 0 (not for sale)', await build('price', forSale, HOLDER, { newPrice: 0 }))
+refused('price', 'price: by a stranger', price, (t) => { t.signer = STRANGER })
+refused('price', 'price: an egg', price, (t) => asToken(t, egg, [[0, { fee: 5000 }]]))
+refusedAsBuilt('price', 'price: below 0', await build('price', bird, HOLDER, { newPrice: -5 }))
+
+// buy (6): anyone who pays the price to its holder
+const buy = await build('buy', forSale, BUYER)
+accepted('buy', 'buy a phoenix for sale', buy)
+refused('buy', 'buy: one sat below the price', buy, (t) => { t.tx.outputs[1].value -= 1 })
+refused('buy', 'buy: the price paid to someone else', buy, (t) => { t.tx.outputs[1].script = BUYER.lockingScript() })
+refused('buy', 'buy: the price kept on the bird', buy, (t) => withOut(t, 0, { price: 5000 }))
+refused('buy', 'buy: a phoenix not for sale', buy, (t) => { asToken(t, bird, [[0, { holder: pub(BUYER), price: 0 }]]); t.tx.outputs[1].value = 1 })
+refused('buy', 'buy: an egg', buy, (t) => { asToken(t, egg, [[0, { holder: pub(BUYER), fee: 0 }]]); t.tx.outputs[1].value = 500 })
+
+// advance (7): its holder, not before 21 hours after the last, to stage 21
+const adv = await build('advance', bird, HOLDER, { lockTime: H + 75600 })
+accepted('advance', 'advance, 21 hours after the hatch', adv)
+accepted('advance', 'advance from stage 20 to 21', await build('advance', { ...bird, stage: 20, advanced: H + 20 * 75600 }, HOLDER, { lockTime: H + 21 * 75600 }))
+refusedAsBuilt('advance', 'advance: one second early', await build('advance', bird, HOLDER, { lockTime: H + 75599 }))
+refusedAsBuilt('advance', 'advance: past stage 21', await build('advance', { ...bird, stage: 21 }, HOLDER, { lockTime: H + 75600 }))
+refused('advance', 'advance: a lock time stated that the real one does not reach', adv, (t) => { t.tx.locktime = H + 75599 })
+refused('advance', 'advance: by a stranger', adv, (t) => { t.signer = STRANGER })
+refused('advance', 'advance: two stages at once', adv, (t) => withOut(t, 0, { stage: 2 }))
+refused('advance', 'advance an egg', adv, (t) => asToken(t, egg, [[0, { stage: 1, reward: H + 75600 }]]))
+
+// burst (8): its holder, not before 21 days after the hatch: an egg, the holder its owner, the fees it sets
+const BURST = { lockTime: RECYCLE, newFee: 700, newReward: 300 }
+const burst = await build('burst', bird, HOLDER, BURST)
+accepted('burst', 'burst, 21 days after the hatch', burst)
+accepted('burst', 'burst a phoenix grown to stage 21 and for sale', await build('burst', { ...forSale, stage: 21, advanced: H + 21 * 75600 }, HOLDER, BURST))
+refusedAsBuilt('burst', 'burst: one second early', await build('burst', bird, HOLDER, { ...BURST, lockTime: RECYCLE - 1 }))
+refusedAsBuilt('burst', 'burst: a fee of 0', await build('burst', bird, HOLDER, { ...BURST, newFee: 0 }))
+refusedAsBuilt('burst', 'burst: a reward of 0', await build('burst', bird, HOLDER, { ...BURST, newReward: 0 }))
+refused('burst', 'burst: by a stranger', burst, (t) => { t.signer = STRANGER })
+refused('burst', "burst: the egg's traits changed", burst, (t) => withOut(t, 0, { traits: PLAIN }))
+refused('burst', 'burst: the generation kept', burst, (t) => withOut(t, 0, { generation: 1 }))
+refused('burst', 'burst an egg', burst, (t) => asToken(t, egg, [[0, { owner: pub(HOLDER), fee: 700, reward: 300, generation: 2, born: Z32, laid: RECYCLE, stage: 0 }]]))
+
+// no such spend
+refused('other', 'spend 9', burst, (t) => { t.inputs.spend = 9 })
+refused('other', 'spend 0', rep, (t) => { t.inputs.spend = 0 })
+
+// ── 4 · ONE LIFE, IN ORDER ───────────────────────────────────────────────────────────────────────────────────────
+const [A, Bk, C, D, E] = [11, 12, 13, 14, 15].map(keyOf)
+const first = { phase: 1, owner: pub(A), holder: pub(A), fee: 500, reward: 200, traits: PLAIN, generation: 1, born: Z32, laid: T - 86400, stage: 0 }
+const mint = await B.buildFoenxyzMintTx({ key: A, funding: [coin()], state: first })
+const life = []
+let at = { txId: mint.txId, outputIndex: 0, satoshis: mint.tx.outputs[0].value, lockBytes: mint.tx.outputs[0].script }
+const live = async (spend, key, o = {}, next = 0) => {
+  const r = await build(spend, null, key, { ...o, token: at })
+  life.push(r)
+  if (r.tokenVouts.includes(next)) at = { txId: r.txId, outputIndex: next, satoshis: r.tx.outputs[next].value, lockBytes: r.tx.outputs[next].script }
+  return r
+}
+const lr = await live('replicate', Bk, {}, 1)
+const lt = await live('transfer', Bk, { newHolderPubKey: pub(C) })
+const lh = await live('hatch', C, { header: HEADER, lockTime: L })
+const lp = await live('price', C, { newPrice: 5000 })
+const lb = await live('buy', D)
+const la = await live('advance', D, { lockTime: L + 75600 })
+const ls = await live('burst', D, { lockTime: L + 1814400, newFee: 700, newReward: 300 })
+const le = await live('replicate', E, {}, 1)
+const lx = await live('burn', E)
+for (const r of life) cases.push({ kind: 'life', name: `the life: ${r.spend}`, want: true, r, tx: r.tx, lock: r.token.lockBytes, bond: r.token.satoshis })
+
+// ── judged ───────────────────────────────────────────────────────────────────────────────────────────────────────
+const coinCases = cases.filter((c) => c.r).flatMap((c) => c.r.funding.map((f, i) => ({ c, input: 1 + i, lock: c.r.key.lockingScript(), amount: f.utxo.satoshis })))
+coinCases.push({ c: { name: 'the mint', tx: mint.tx }, input: 0, lock: A.lockingScript(), amount: 100000 })
+const verdicts = judge([
+  ...cases.map((c) => ({ tx: c.tx.hex(), input: 0, lock: toHex(c.lock), amount: c.bond, unlock: toHex(c.tx.inputs[0].script) })),
+  ...coinCases.map((k) => ({ tx: k.c.tx.hex(), input: k.input, lock: toHex(k.lock), amount: k.amount, unlock: toHex(k.c.tx.inputs[k.input].script) })),
+])
+const coinVerdicts = verdicts.slice(cases.length)
+cases.forEach((c, i) => { c.ok = verdicts[i].ok; c.error = verdicts[i].error })
+for (const c of cases) ok(c.ok === c.want, `${c.name}: ${c.ok ? 'accepted' : `refused (${c.error})`}, wanted ${c.want ? 'accepted' : 'refused'}`)
+const badCoins = coinCases.filter((_, i) => !coinVerdicts[i].ok)
+ok(badCoins.length === 0, `★★ every coin the wallet signed is accepted too: ${coinCases.length - badCoins.length} of ${coinCases.length}${badCoins.length ? ` (not: ${badCoins.map((k) => k.c.name).join(', ')})` : ''}`)
+
+// ── 2 · AS THE WALLET BUILDS THEM ────────────────────────────────────────────────────────────────────────────────
+const built = cases.filter((c) => c.r)
+{
+  const fits = (c) => B.foenxyzDigestFits(dsha256(preimage(c.tx, 0, Uint8Array.from(c.lock), c.bond, 0x41)))
+  ok(cases.every(fits), "★ every spend's digest is one the frame signs, so a refusal is the covenant's rule, not the frame")
+  ok([...changed].every((r) => again(r).tx.hex() === r.tx.hex()),
+     `★★ each of the ${changed.size} spends changed in 3, made again unchanged by the wallet's own code: the same bytes as the builder's`)
+  const shaped = built.every(({ r }) => {
+    const t = r.tx
+    const last = t.outputs[t.outputs.length - 1]
+    return t.version === 2 && toHex(t.inputs[0].txid) === toHex(reversed(fromHex(r.token.txId))) && t.inputs.length === 1 + r.funding.length &&
+      toHex(last.script) === toHex(r.key.lockingScript()) && r.changeVout === t.outputs.length - 1 &&
+      (NOT_BEFORE.has(r.spend) ? t.locktime === r.inputs.lockTime && t.inputs[0].sequence === 0xfffffffe : t.locktime === 0 && t.inputs[0].sequence === 0xffffffff)
+  })
+  ok(shaped, 'the token first, then the coins; the change last, to the wallet; a time-locked spend locked to its time, its token not final')
+  const fees = built.map(({ r }) => {
+    const size = r.tx.serialize().length
+    const paid = [r.token.satoshis, ...r.funding.map((f) => f.utxo.satoshis)].reduce((a, b) => a + b) - r.tx.outputs.reduce((a, o) => a + o.value, 0)
+    return { r, size, paid, floor: Math.ceil(size * 100 / 1000) }
+  })
+  ok(fees.every((f) => f.paid >= f.floor && f.paid <= f.floor + Math.ceil(f.size / 1000) + 2),
+     `★★ every fee measured from the spend's own bytes: at least 100 sat/KB, and at most a few sats over (${fees.map((f) => f.paid - f.floor).join(' ')})`)
+  globalThis.FEES = fees
+
+  const read = (r, i) => F.parseFoenxyzScript(r.tx.outputs[i].script)
+  const same = (a, b) => toHex(a) === toHex(b)
+  const r0 = read(rep, 0), r1 = read(rep, 1)
+  ok(same(r0.born, PREV) && same(r0.holder, pub(HOLDER)) && same(r1.holder, pub(BUYER)) && same(r1.born, Z32) && rep.tokenVouts.join() === '0,1' &&
+     rep.tx.outputs[2].value === 500 && same(rep.tx.outputs[2].script, OWNER.lockingScript()) && rep.tx.outputs[3].value === 200 && same(rep.tx.outputs[3].script, HOLDER.lockingScript()),
+     'a replication: the egg back, its born written; the new egg for the replicator, born 0; the fee to the owner, the reward to the holder')
+  ok(give.tx.outputs[1].value === 1 && same(give.tx.outputs[1].script, BUYER.lockingScript()) && same(read(give, 0).holder, pub(BUYER)) && read(giveBird, 0).price === 0,
+     "a transfer: the token for its new holder, a phoenix's price back to 0, and the wallet's 1-sat notice to the new holder at output 1")
+  const h = read(hatch, 0)
+  ok(h.phase === 2 && same(h.traits, bird.traits) && h.hatched === L && h.advanced === L && h.price === 0 && same(h.born, BORN), "a hatch: a phoenix, its traits the header's dice on its egg's, hatched and advanced at the spend's lock time")
+  ok(burn.tokenVouts.length === 0 && burn.tx.outputs.length === 1, 'a burn: no token; the bond goes with the change')
+  const s = read(burst, 0)
+  ok(s.phase === 1 && same(s.owner, pub(HOLDER)) && s.fee === 700 && s.reward === 300 && s.generation === 2 && s.laid === RECYCLE && same(s.born, Z32) && s.stage === 0 && same(s.traits, bird.traits),
+     "a burst: an egg with the phoenix's traits, its holder now its owner, the fees it set, laid at the spend's lock time")
+  ok(buy.tx.outputs[1].value === 5000 && same(buy.tx.outputs[1].script, HOLDER.lockingScript()) && same(read(buy, 0).holder, pub(BUYER)) && read(buy, 0).price === 0,
+     'a buy: the phoenix for the buyer, not for sale again, its price to its holder')
+}
+
+// ── 4 · THE LIFE, READ ───────────────────────────────────────────────────────────────────────────────────────────
+{
+  const read = (r, i) => F.parseFoenxyzScript(r.tx.outputs[i].script)
+  const same = (a, b) => toHex(a) === toHex(b)
+  const wire = (r) => reversed(fromHex(r.txId))
+  ok(life.every((r, i) => (i === 0 ? r.token.txId === mint.txId : r.token.txId === life[i - 1].txId)), 'each spend in the life spends the token the one before it made')
+  ok(same(read(lr, 0).born, wire(mint)) && same(read(lr, 1).holder, pub(Bk)) && same(read(lr, 1).owner, pub(A)),
+     "the first egg replicated: A's back, born the mint's transaction; B's new, A its owner")
+  ok(same(read(lt, 0).born, wire(lr)) && same(read(lt, 0).holder, pub(C)), "given to C: its born written the first time it moves, the replication's transaction")
+  ok(same(read(lh, 0).born, wire(lr)) && read(lh, 0).phase === 2, "hatched by C: born stays the replication's")
+  ok(read(lp, 0).price === 5000 && same(read(lb, 0).holder, pub(D)) && lb.tx.outputs[1].value === 5000 && same(lb.tx.outputs[1].script, C.lockingScript()), 'priced at 5,000 by C, bought by D: the price to C')
+  ok(read(la, 0).stage === 1 && read(ls, 0).phase === 1 && same(read(ls, 0).owner, pub(D)) && read(ls, 0).generation === 2, 'advanced by D, burst into an egg D owns, generation 2')
+  ok(same(read(le, 1).holder, pub(E)) && le.tx.outputs[2].value === 700 && same(le.tx.outputs[2].script, D.lockingScript()) && le.tx.outputs[3].value === 300,
+     "D's egg replicated by E: the fee and the reward D set, to D")
+  ok(lx.tokenVouts.length === 0, "E's egg burned")
+}
+
+// ── 5 · WHAT THE BUILDER WILL NOT WRITE ──────────────────────────────────────────────────────────────────────────
+{
+  const refuses = async (o, like) => { const e = await tryIt(() => B.buildFoenxyzSpendTx({ key: HOLDER, funding: [coin()], ...o })); return e instanceof Error && like.test(e.message) }
+  const p2pkhToken = { txId: PREV_ID, outputIndex: 0, satoshis: 1, lockBytes: HOLDER.lockingScript() }
+  ok(await refuses({ spend: 'replicate', token: p2pkhToken }, /not a beta 5 token/), 'not a foenxyz token')
+  ok(await refuses({ spend: 'fly', token: tokenOf(egg) }, /no spend called fly/), 'a spend the covenant does not have')
+  let phases = 0
+  for (const [spend, state] of [['replicate', bird], ['hatch', bird], ['burn', bird], ['price', egg], ['buy', egg], ['advance', egg], ['burst', egg]]) {
+    if (await refuses({ spend, token: tokenOf(state), newHolderPubKey: pub(BUYER), lockTime: RECYCLE, header: HEADER, newPrice: 1, newFee: 1, newReward: 1 }, /spends an? (egg|phoenix)/)) phases++
+  }
+  ok(phases === 7, `★ a spend of the other phase, whose fields the token does not have (${phases} of 7)`)
+  ok(await refuses({ spend: 'buy', token: tokenOf(bird), key: BUYER }, /payment of 0 sats/), 'a buy of a phoenix not for sale: a payment of 0 cannot be sent')
+  ok(await refuses({ spend: 'transfer', token: tokenOf(egg) }, /needs the new holder's key/), 'a transfer with no one to give it to')
+  ok(await refuses({ spend: 'hatch', token: tokenOf(egg), lockTime: L }, /needs its block's header/) && await refuses({ spend: 'hatch', token: tokenOf(egg), header: HEADER }, /needs its lock time/),
+     'a hatch with no header, or no lock time')
+  ok(await refuses({ spend: 'hatch', token: tokenOf(egg), header: HEADER.slice(0, 79), lockTime: L }, /80 bytes/), 'a header that is not 80 bytes')
+  ok(await refuses({ spend: 'burst', token: tokenOf(bird), lockTime: RECYCLE, newFee: 700 }, /holders' reward/), 'a burst with no reward set')
+  ok(await refuses({ spend: 'replicate', token: tokenOf(egg), funding: [] }, /./), 'a spend with no coin to pay for it')
+  const noBond = await tryIt(() => B.buildFoenxyzMintTx({ key: A, funding: [coin()], state: first, satoshis: 0 }))
+  ok(noBond instanceof Error && /at least 1 sat/.test(noBond.message), 'a first egg holding 0 sats')
+}
+
+rmSync(tmp, { recursive: true, force: true })
+const kinds = [...new Set(cases.map((c) => c.kind))]
+for (const k of kinds) {
+  const cs = cases.filter((c) => c.kind === k)
+  const f = globalThis.FEES.find((x) => x.r.spend === k && k !== 'life')
+  console.log(`${k.padEnd(10)} ${cs.filter((c) => c.want && c.ok).length} accepted, ${cs.filter((c) => !c.want && !c.ok).length} refused, ${cs.filter((c) => c.want !== c.ok).length} wrong` +
+    (f ? `   tx ${f.size} bytes, unlock ${f.r.tx.inputs[0].script.length}, fee ${f.paid} sats` : ''))
+}
+console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [foenxyz spends · ${cases.length} judged by jetmora's SV interpreter, and ${coinCases.length} coins]`)
+process.exit(fail === 0 ? 0 : 1)
