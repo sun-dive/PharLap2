@@ -184,6 +184,22 @@ async function keepLockedAside(kept) {
   localStorage.setItem('p2:wallet:' + name, JSON.stringify(kept))
 }
 
+async function keepOpenAside(next) {
+  if (key == null || key.address() === next.address()) return
+  let had = null
+  try { had = await loadSecret() } catch { }
+  if (had == null || had === UNREADABLE) {
+    const wif = localStorage.getItem(WIF_KEY)
+    if (wif == null) return
+    had = { wif, words: wordsOrNull(localStorage.getItem(MNEMONIC_KEY)) }
+  }
+  let at = key.address()
+  if (had.address != null) at = had.address
+  else if (!isLocked(had.wif)) try { at = Signer.fromWif(had.wif).address() } catch { }
+  try { await saveSecret(had, ASIDE + at); return } catch { }
+  localStorage.setItem('p2:wallet:' + ASIDE + at, JSON.stringify(had))
+}
+
 async function importPharLap1Watch() {
   try {
     const pub = localStorage.getItem(P1_WATCH)
@@ -4800,9 +4816,11 @@ async function init() {
       : 'New wallet created — back up your seed phrase!', 'ok')
     localStorage.removeItem(BACKED_UP_KEY); showSeedModal(fresh.mnemonic)
   }
+  const notAside = 'This browser would not keep the open wallet aside, so nothing has been changed.'
   $('btnRestore').onclick = async () => {
     let k
     try { k = Signer.fromWif(val('restoreWif')) } catch { setStatus('Invalid WIF.', 'error'); return }
+    try { await keepOpenAside(k) } catch { setStatus(notAside, 'error'); return }
     ;($('restoreWif')).value = ''
     await switchWallet(k, true)
   }
@@ -4811,6 +4829,7 @@ async function init() {
     const phrase = val('restoreSeed').trim().replace(/\s+/g, ' ')
     const pass = ($('restorePass')).value
     try { k = keyFromMnemonic(phrase, pass) } catch { setStatus('Invalid seed phrase — check the words and order.', 'error'); return }
+    try { await keepOpenAside(k) } catch { setStatus(notAside, 'error'); return }
     ;($('restoreSeed')).value = ''
     hidePass('restorePass', 'btnRestorePassShow'); ($('restorePass')).value = ''
     await switchWallet(k, true, phrase, pass)

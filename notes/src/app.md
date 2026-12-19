@@ -371,6 +371,17 @@ async function keepLockedAside(kept: Secret): Promise<void>
 Keep a locked wallet aside as it is, still locked, without opening it: sealed under its address, or as a plain
 copy where nothing can be sealed. Throws when neither can be kept.
 
+## keepOpenAside
+
+```ts
+async function keepOpenAside(next: Signer): Promise<void>
+```
+
+Before Restore replaces the open wallet with a different one, the open wallet's kept copy is kept aside under its
+address, as it is: a locked copy stays locked, never opened to be moved. Restoring the open wallet itself keeps
+nothing aside, and a watch-only page holds no key to keep. Throws when the copy cannot be kept, so Restore changes
+nothing.
+
 ## importPharLap1Watch
 
 ```ts

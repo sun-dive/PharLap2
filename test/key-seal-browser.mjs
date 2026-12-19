@@ -416,6 +416,23 @@ try {
   await ev(`document.getElementById('restoreWif').value = ${JSON.stringify(NOPP.wif)}, 1`); await click('#btnRestore')
   ok(await until(async () => (await address()) === NOPP.address), 'another wallet\'s WIF opens that wallet, as before')
   ok((await openRecord('wallet'))?.wif === NOPP.wif, 'kept sealed in place of the open one, as Restore from WIF always has')
+
+  console.log('20 · Restore keeps the wallet it replaces aside, locked or not, never deleted')
+  const asideOf = a => openRecord('aside:' + a)
+  await resetAll(); ok(await load() === 'wallet', 'a fresh wallet')
+  const A20 = await address(), rec20 = await openRecord('wallet')
+  await ev(`document.getElementById('restoreSeed').value = ${JSON.stringify(TW)}, document.getElementById('restorePass').value = ${JSON.stringify('Café crème')}, 1`)
+  await click('#btnRestoreSeed')
+  ok(await until(async () => (await address()) === PP.address), 'Restore from seed phrase opens another wallet')
+  ok(JSON.stringify(await asideOf(A20)) === JSON.stringify(rec20), 'the wallet it replaced is kept aside, exactly as it was')
+  const recPP = await openRecord('wallet')
+  await ev(`document.getElementById('restoreWif').value = ${JSON.stringify(NOPP.wif)}, 1`); await click('#btnRestore')
+  ok(await until(async () => (await address()) === NOPP.address), 'Restore from WIF opens another')
+  ok(recPP?.wif?.startsWith('passphrase:') && JSON.stringify(await asideOf(PP.address)) === JSON.stringify(recPP),
+     'the locked wallet it replaced is kept aside, still locked, exactly as it was')
+  ok(JSON.stringify(await asideOf(A20)) === JSON.stringify(rec20), 'and the first one is still there')
+  await ev(`document.getElementById('restoreWif').value = ${JSON.stringify(NOPP.wif)}, 1`); await click('#btnRestore'); await sleep(1500)
+  ok(await address() === NOPP.address && await asideOf(NOPP.address) == null, 'restoring the open wallet itself keeps nothing aside')
 } catch (e) { fail++; console.log('  ✗ stopped: ' + e.message) }
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [key-seal-browser · the sealed key in Chromium]`)
