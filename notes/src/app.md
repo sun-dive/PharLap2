@@ -188,16 +188,16 @@ function keyFromMnemonic(phrase: string, passphrase = ''): Signer
 
 Derive the wallet private key from a BIP-39 phrase (BIP-32 at the fixed path). Throws on an invalid phrase.
 
-## newSeedWallet
+## newWords
 
 ```ts
-function newSeedWallet(pass = ''): { mnemonic: string; key: Signer; pass: string }
+function newWords(): string
 ```
 
-Make a fresh seed wallet: a 12-word phrase + the key it derives with `pass`, its BIP39 passphrase (none when
-empty). Called only by askNewWallet, so every new wallet is offered a passphrase first.
+A fresh 12-word phrase from 128 random bits. Called only by askNewWallet, which shows the words and offers a
+passphrase before the key is derived from both.
 
-At `const mnemonic = bip39.fromEntropy(crypto.getRandomValues(new Uint8Array(16)))`:
+At `return bip39.fromEntropy(crypto.getRandomValues(new Uint8Array(16)))`:
 
 128 bits = 12 words
 
@@ -433,7 +433,7 @@ never lost: opened as it is
 
 At `const fresh = await askNewWallet()`:
 
-first run: a recoverable phrase, its passphrase offered first, so the wallet is made with it
+first run: a recoverable phrase, written down and its passphrase offered before the wallet is made with them
 
 ### loadWallet › opened
 
@@ -486,11 +486,31 @@ deleted, and only then makes the new one. The passphrase is taken as typed, neve
 function askNewWallet(cancelable = false): Promise<{ mnemonic: string; key: Signer; pass: string } | null>
 ```
 
-Every new wallet is offered a BIP39 passphrase before it is made, as it is part of the wallet and cannot be added
-later: the first one on a first visit, New wallet, leaving watch-only, and "Start a new wallet instead" in either
-dialog. PrepSV's words: "Set a passphrase: strongly advised", typed twice, each with a Show button, "Leave both
-empty for no passphrase." Two different passphrases are refused, and nothing is made. Null when cancelled, which
-only New wallet and leaving watch-only offer; the other three have a wallet to make.
+Every new wallet is written down and offered a BIP39 passphrase before it is made: the first one on a first visit,
+New wallet, leaving watch-only, and "Start a new wallet instead" in either dialog. Three steps, PrepSV's words: its
+12 words to write on paper ("I have written them down"); three of them typed back, asked by number, refused by
+number until all three match ("No wallet exists until all three match"), with the words shown again on request;
+then "Set a passphrase: strongly advised", typed twice, each with a Show button, "Leave both empty for no
+passphrase." Two different passphrases are refused, and nothing is made. The key is derived only at the end, from
+the words and the passphrase. Null when cancelled, which only New wallet and leaving watch-only offer; the other
+three have a wallet to make. Its callers mark the words as written down (markBackedUp), so nothing asks for them
+again.
+
+## threeOfTwelve
+
+```ts
+function threeOfTwelve(): number[]
+```
+
+Three different word numbers, 1 to 12, at random and in order: the words a new wallet's owner types back.
+
+## madeMessage
+
+```ts
+const madeMessage = (pass: string): string =>
+```
+
+PrepSV's words once a wallet is made, and with a passphrase, that both are needed to open it anywhere else.
 
 ## markBackedUp
 

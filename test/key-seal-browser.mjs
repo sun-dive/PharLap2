@@ -67,24 +67,38 @@ const event = method => new Promise(res => waiters.push({ method, res }))
 await send('Page.enable'); await send('Runtime.enable')
 
 /** Load (or reload) the page; wait until it shows a wallet ('wallet'), the "will not open" dialog ('modal'), or the
- *  passphrase dialog of a locked wallet ('locked'). A new wallet's passphrase dialog is answered with `answer` (none,
- *  by default) and the wallet waited for; with `answer` null it is left open and reported ('new'). */
+ *  passphrase dialog of a locked wallet ('locked'). A new wallet's dialog is answered (its words written down, three
+ *  typed back, the passphrase `answer`, none by default) and the wallet waited for; with `answer` null it is left open
+ *  and reported ('new'). */
 async function load(answer = '', url = URL_) {
   const loaded = event('Page.loadEventFired'); await send('Page.navigate', { url }); await loaded
   for (let i = 0; i < 100; i++) { await sleep(100)
-    const s = await ev("(document.querySelector('.modal .unr-secret') ? 'modal' : document.querySelector('.modal .lk-pass') ? 'locked' : document.querySelector('.modal .nw-make') ? 'new' : '') + '|' + (document.getElementById('address')?.textContent ?? '')")
+    const s = await ev("(document.querySelector('.modal .unr-secret') ? 'modal' : document.querySelector('.modal .lk-pass') ? 'locked' : document.querySelector('.modal .nw-written') ? 'new' : '') + '|' + (document.getElementById('address')?.textContent ?? '')")
     const [dialog, shown] = s.split('|')
-    if (dialog === 'new' && answer != null) { await fillNew(answer, answer); await click('.modal .nw-make'); continue }
+    if (dialog === 'new' && answer != null) { await completeNew(answer); continue }
     if (dialog !== '') return dialog
     if (shown !== '') return 'wallet' }
   return 'timeout'
 }
-/** A new wallet's passphrase dialog: both fields filled, as typed. */
+/** The words a new wallet's dialog shows, read off it as from paper. */
+const newWordsShown = () => ev("[...document.querySelectorAll('.modal .nw-step1 .seed-word')].map(w => w.dataset.word).join(' ')")
+/** The numbers of the words it asks back. */
+const wordsAsked = () => ev("[...document.querySelectorAll('.modal .nw-check input')].map(i => Number(i.dataset.n))")
+/** Type words back: those asked, from `words` (12, space-separated). */
+const typeBack = (words) => ev(`(() => { const w = ${JSON.stringify(words)}.split(' '); for (const i of document.querySelectorAll('.modal .nw-check input')) i.value = w[Number(i.dataset.n) - 1]; return 1 })()`)
+/** A new wallet's passphrase: both fields filled, as typed. */
 const fillNew = (a, b) => ev(`document.querySelector('.modal .nw-pass1').value = ${JSON.stringify(a)}, document.querySelector('.modal .nw-pass2').value = ${JSON.stringify(b)}, 1`)
-/** Answer the passphrase dialog a button opened (New wallet, leaving watch-only, "Start a new wallet instead"). */
-async function answerNew(pass = '') {
-  if (!await until(() => ev("!!document.querySelector('.modal .nw-make')"))) throw new Error('no passphrase dialog for the new wallet')
+/** A new wallet's dialog, answered right through: written down, three typed back, the passphrase twice. Its 12 words. */
+async function completeNew(pass = '') {
+  const words = await newWordsShown()
+  await click('.modal .nw-written'); await typeBack(words); await click('.modal .nw-checkgo')
   await fillNew(pass, pass); await click('.modal .nw-make')
+  return words
+}
+/** Answer the dialog a button opened (New wallet, leaving watch-only, "Start a new wallet instead"): its 12 words. */
+async function answerNew(pass = '') {
+  if (!await until(() => ev("!!document.querySelector('.modal .nw-written')"))) throw new Error('no dialog for the new wallet')
+  return completeNew(pass)
 }
 /** The key store, read and written directly, as another script on the site could. */
 const IDB = `((op, argIn) => Promise.resolve(argIn).then(arg => new Promise((res, rej) => { const r = indexedDB.open('pharlap2-keys', 1)
@@ -144,10 +158,10 @@ try {
   ok(await revealWords() === W0, 'the words moved too')
 
   console.log('4 · New wallet replaces it; a plain copy of a DIFFERENT key is left alone')
-  await ev('window.confirm = () => true, 1'); await click('#btnNewWallet'); await answerNew()
+  await ev('window.confirm = () => true, 1'); await click('#btnNewWallet'); const W4 = await answerNew()
   ok(await until(async () => (await address()) !== A0), 'a new address')
   const A1 = await address()
-  ok(await ev("!!document.querySelector('.modal .seed-grid')"), 'the new words are shown to write down')
+  ok(W4.split(' ').length === 12 && await revealWords() === W4, 'its 12 words were shown to write down before it was made')
   await ev("document.querySelector('.modal .seed-done')?.click(), 1")
   const WIF1 = await showWif()
   await ev(`localStorage.setItem('p2:wallet:wif', ${JSON.stringify(WIF0)}); 1`)
@@ -351,12 +365,32 @@ try {
   ok(resealed?.wif?.startsWith('passphrase:') && resealed.address === PP.address && JSON.stringify(await plain()) === '[null,null]',
      'and it is sealed, still locked, with no plain copy left')
 
-  console.log('18 · every new wallet is offered a passphrase first: a first visit, New wallet, and a gift link waits for it')
+  console.log('18 · every new wallet is written down and offered a passphrase first: a first visit, New wallet, a gift link')
   const newErr = () => ev("(() => { const e = document.querySelector('.modal .nw-err'); return e && !e.hidden ? e.textContent : '' })()")
+  const checkErr = () => ev("(() => { const e = document.querySelector('.modal .nw-err2'); return e && !e.hidden ? e.textContent : '' })()")
+  const stepShown = () => ev("[1, 2, 3].find(n => document.querySelector('.modal .nw-step' + n) && !document.querySelector('.modal .nw-step' + n).hidden) ?? 0")
   await resetAll()
-  ok(await load(null) === 'new', 'a first visit offers the passphrase before any wallet is made')
+  ok(await load(null) === 'new', 'a first visit shows a new wallet before any wallet is made')
   ok(await idb('count') === 0 && await address() === '', 'nothing is made yet')
-  ok((await ev("document.querySelector('.modal .nw-make').closest('.modal').textContent")).includes('Set a passphrase: strongly advised'), 'strongly advised, in PrepSV\'s words')
+  const W18 = await newWordsShown()
+  ok(W18.split(' ').length === 12 && await stepShown() === 1, 'first its 12 words, to write on paper')
+  await click('.modal .nw-written')
+  const asked18 = await wordsAsked()
+  ok(await stepShown() === 2 && asked18.length === 3 && new Set(asked18).size === 3 && asked18.every(n => n >= 1 && n <= 12),
+     `then three of them asked back by number: ${asked18.join(', ')}`)
+  const wrongWords = W18.split(' ').map((w, i) => i + 1 === asked18[1] ? (w === 'abandon' ? 'ability' : 'abandon') : w).join(' ')
+  await typeBack(wrongWords); await click('.modal .nw-checkgo')
+  ok(await until(async () => (await checkErr()) === `Word ${asked18[1]} does not match. Check your paper and type it again. No wallet exists until all three match.`),
+     'a wrong word is refused by its number, in PrepSV\'s words')
+  ok(await stepShown() === 2 && await idb('count') === 0, 'and nothing is made')
+  await ev("document.querySelectorAll('.modal .nw-check input').forEach(i => { i.value = 'xxxx' }), 1"); await click('.modal .nw-checkgo')
+  ok(await until(async () => (await checkErr()) === `Words ${asked18[0]}, ${asked18[1]} and ${asked18[2]} do not match. Check your paper and type them again. No wallet exists until all three match.`),
+     'several wrong: each one named')
+  await click('.modal .nw-back')
+  ok(await stepShown() === 1 && await newWordsShown() === W18, 'the same 12 words can be shown again')
+  await click('.modal .nw-written'); await typeBack(W18.toUpperCase()); await click('.modal .nw-checkgo')
+  ok(await stepShown() === 3, 'all three right, in any case: on to the passphrase')
+  ok((await ev("document.querySelector('.modal .nw-step3').textContent")).includes('Set a passphrase: strongly advised'), 'strongly advised, in PrepSV\'s words')
   await fillNew('Café crème', 'Cafe creme'); await click('.modal .nw-make')
   ok(await until(async () => (await newErr()) === 'The two passphrases are not the same.'), 'two different passphrases are refused')
   ok(await idb('count') === 0 && await address() === '', 'and nothing is made')
@@ -365,8 +399,8 @@ try {
   const A18 = await address(), r18 = await openRecord('wallet')
   ok(r18?.wif?.startsWith('passphrase:') && r18.address === A18 && r18.words === null, 'kept locked under it, its address beside the lock')
   ok(JSON.stringify(await plain()) === '[null,null]', 'no plain copy')
-  const W18 = await revealWords()
-  ok(W18.split(' ').length === 12, 'Reveal shows its 12 words')
+  ok(await revealWords() === W18, 'the words written down are its words')
+  ok(await item('p2:wallet:backedUp') === '1', 'and marked written down, so nothing asks for them again')
   ok(await load() === 'locked', 'a reload asks for the passphrase')
   await typeLocked('.lk-pass', 'Café crème'); await click('.modal .lk-open')
   ok(await until(async () => (await address()) === A18), 'which opens it')
@@ -374,26 +408,24 @@ try {
   ok(await until(async () => { const a = await address(); return a !== A18 && a !== '' }), 'its words alone open a different wallet: the passphrase is part of it')
   await resetAll()
   ok(await load(null) === 'new', 'another first visit asks again')
-  await click('.modal .nw-make')
-  ok(await until(async () => (await address()) !== ''), 'both left empty, a wallet is made')
-  ok(!(await openRecord('wallet'))?.wif?.startsWith('passphrase:'), 'with no passphrase, kept sealed as before')
+  await completeNew('')
+  ok(await until(async () => (await address()) !== ''), 'with no passphrase, a wallet is made')
+  ok(!(await openRecord('wallet'))?.wif?.startsWith('passphrase:'), 'kept sealed as before')
   ok(await load() === 'wallet', 'a reload opens it, nothing asked')
   const A18b = await address()
   await ev('window.confirm = () => true, 1'); await click('#btnNewWallet')
-  ok(await until(() => ev("!!document.querySelector('.modal .nw-cancel')")), 'New wallet offers the passphrase too, with Cancel')
+  ok(await until(() => ev("!!document.querySelector('.modal .nw-cancel')")), 'New wallet shows its words too, with Cancel')
   await click('.modal .nw-cancel'); await sleep(300)
-  ok(await address() === A18b && await ev("!document.querySelector('.modal .nw-make')"), 'Cancel changes nothing')
+  ok(await address() === A18b && await ev("!document.querySelector('.modal .nw-written')"), 'Cancel changes nothing')
   await click('#btnNewWallet'); await answerNew('Café crème')
   ok(await until(async () => { const a = await address(); return a !== A18b && a !== '' }), 'with a passphrase, a new wallet opens')
   ok((await openRecord('wallet'))?.wif?.startsWith('passphrase:'), 'kept locked')
-  ok(await until(async () => (await ev("document.querySelector('.modal .seed-grid')?.closest('.modal').textContent ?? ''")).includes('You need the words and the passphrase')),
-     'its seed phrase dialog says the passphrase is needed with the words')
-  await ev("document.querySelector('.modal .seed-done')?.click(), 1")
+  ok(await ev("!document.querySelector('.modal .seed-grid')"), 'its words are not shown a second time')
   await resetAll()
   const giftUrl = URL_ + '?gift#c=' + 'ab'.repeat(32) + '&g=' + NOPP.wif
-  ok(await load(null, giftUrl) === 'new', 'a gift link\'s first visit offers the passphrase first')
+  ok(await load(null, giftUrl) === 'new', 'a gift link\'s first visit shows the new wallet first')
   ok(await ev("document.getElementById('collectionView').style.display !== 'flex'"), 'the gift waits for the wallet')
-  await click('.modal .nw-make')
+  await completeNew('')
   ok(await until(() => ev("document.getElementById('collectionView').style.display === 'flex'")), 'once the wallet is made, the gift\'s collection opens, as before')
 
   console.log('19 · opened from its WIF, a locked wallet keeps its locked copy, never a plain one')

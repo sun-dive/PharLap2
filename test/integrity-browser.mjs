@@ -90,11 +90,15 @@ const ev = async e => {
 const event = method => new Promise(res => waiters.push({ method, res }))
 await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable')
 async function go(url) { const loaded = event('Page.loadEventFired'); await send('Page.navigate', { url }); await loaded }
-/** The wallet shown. A first visit offers a passphrase before the wallet is made: answered with none. */
+/** The wallet shown. A first visit shows a new wallet first: its words written down, three typed back, no passphrase. */
 async function walletShown(tries = 100) {
   for (let i = 0; i < tries; i++) {
     await sleep(100)
-    await ev("document.querySelector('.modal .nw-make')?.click(), 1")
+    await ev(`(() => { const m = document.querySelector('.modal .nw-written')?.closest('.modal'); if (!m) return 0
+      const w = [...m.querySelectorAll('.nw-step1 .seed-word')].map(e => e.dataset.word)
+      m.querySelector('.nw-written').click()
+      for (const i of m.querySelectorAll('.nw-check input')) i.value = w[Number(i.dataset.n) - 1]
+      m.querySelector('.nw-checkgo').click(); m.querySelector('.nw-make').click(); return 1 })()`)
     if ((await ev("document.getElementById('address')?.textContent ?? ''")) !== '') return true
   }
   return false

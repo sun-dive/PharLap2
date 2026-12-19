@@ -95,9 +95,8 @@ function keyFromMnemonic(phrase, passphrase = '') {
   return Signer.fromSeed(bip39.toSeed(m, passphrase), DERIVATION_PATH)
 }
 
-function newSeedWallet(pass = '') {
-  const mnemonic = bip39.fromEntropy(crypto.getRandomValues(new Uint8Array(16)))
-  return { mnemonic, key: keyFromMnemonic(mnemonic, pass), pass }
+function newWords() {
+  return bip39.fromEntropy(crypto.getRandomValues(new Uint8Array(16)))
 }
 
 let words = null
@@ -251,6 +250,7 @@ async function loadWallet() {
   if (mine != null) return opened(mine, kept)
   const fresh = await askNewWallet()
   await keepSecret(fresh.key, fresh.mnemonic, readable, fresh.pass)
+  markBackedUp()
   return { key: fresh.key, words: fresh.mnemonic, then: null }
 
   async function opened(m, sealed) {
@@ -392,26 +392,49 @@ function askForPassphrase(kept) {
   })
 }
 
+function threeOfTwelve() {
+  const picked = new Set(), r = new Uint32Array(1)
+  while (picked.size < 3) { crypto.getRandomValues(r); picked.add(1 + (r[0] % 12)) }
+  return [...picked].sort((a, b) => a - b)
+}
+
 function askNewWallet(cancelable = false) {
   return new Promise(resolve => {
-    const field = (n, hint) => `<div class="grid2"${n === 2 ? ' style="margin-top:6px"' : ''}><input class="nw-pass${n}" type="password" placeholder="${hint}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />` +
+    const mnemonic = newWords(), list = mnemonic.split(' '), asked = threeOfTwelve()
+    const off = 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"'
+    const field = (n, hint) => `<div class="grid2"${n === 2 ? ' style="margin-top:6px"' : ''}><input class="nw-pass${n}" type="password" placeholder="${hint}" ${off} />` +
       `<button class="secondary nw-show${n}">👁 Show</button></div>`
     const overlay = document.createElement('div'); overlay.className = 'modal'
     overlay.innerHTML =
       '<div class="modal-box" style="max-width:460px">' +
-      '<div class="modal-head"><span>🔑 Your new wallet</span></div>' +
+      `<div class="modal-head"><span>🔑 Your new wallet</span>${cancelable ? '<button class="secondary nw-cancel">✕ Cancel</button>' : ''}</div>` +
+      '<div class="nw-step1">' +
+      '<p style="font-size:13px;margin:0 0 10px">Write these 12 words on paper, in order. Anyone with the words can spend the coins, and nobody can recover the coins without them.</p>' +
+      `<div class="seed-grid">${list.map((w, i) => `<div class="seed-word" data-word="${escapeHtml(w)}"><span class="seed-num">${i + 1}</span> ${escapeHtml(w)}</div>`).join('')}</div>` +
+      '<div class="row" style="margin-top:12px"><button class="nw-written">I have written them down</button></div>' +
+      '</div>' +
+      '<div class="nw-step2" hidden>' +
+      `<p style="font-size:13px;margin:0 0 10px">Type words ${asked[0]}, ${asked[1]} and ${asked[2]} back from your paper.</p>` +
+      `<div class="seed-grid nw-check">${asked.map(n => `<label class="seed-word" style="display:flex;align-items:center;gap:4px;margin:0"><span class="seed-num">${n}</span>` +
+        `<input data-n="${n}" ${off} style="flex:1;min-width:0;width:100%;padding:4px 6px" /></label>`).join('')}</div>` +
+      '<p class="nw-err2" style="font-size:13px;color:#e5484d;margin:6px 0 0" hidden></p>' +
+      '<div class="row" style="margin-top:12px"><button class="nw-checkgo">Check my words</button><button class="secondary nw-back">Show the words again</button></div>' +
+      '</div>' +
+      '<div class="nw-step3" hidden>' +
       '<p style="font-size:13px;margin:0 0 6px"><b>Set a passphrase: strongly advised</b></p>' +
       '<p style="font-size:13px;margin:0 0 10px">With a passphrase, this device asks for it before the wallet opens, and the 12 words alone open nothing. ' +
       'You need the words and the passphrase to open the wallet anywhere. Write it down too: if you forget it, the coins are gone.</p>' +
       field(1, 'Passphrase') + field(2, 'Passphrase again') +
       '<p class="muted" style="font-size:12px;margin:6px 0 0">Leave both empty for no passphrase.</p>' +
       '<p class="nw-err" style="font-size:13px;color:#e5484d;margin:6px 0 0" hidden></p>' +
-      '<div class="row" style="margin-top:12px"><button class="nw-make">Make my wallet</button>' +
-      (cancelable ? '<button class="secondary nw-cancel">Cancel</button>' : '') + '</div>' +
+      '<div class="row" style="margin-top:12px"><button class="nw-make">Make my wallet</button></div>' +
+      '</div>' +
       '</div>'
+    const step = (n) => { for (const s of [1, 2, 3]) overlay.querySelector(`.nw-step${s}`).hidden = s !== n }
+    const checks = [...overlay.querySelectorAll('.nw-check input')]
     const p1 = overlay.querySelector('.nw-pass1'), p2 = overlay.querySelector('.nw-pass2')
-    const err = overlay.querySelector('.nw-err')
-    const done = (r) => { p1.value = ''; p2.value = ''; overlay.remove(); resolve(r) }
+    const err = overlay.querySelector('.nw-err'), err2 = overlay.querySelector('.nw-err2')
+    const done = (r) => { p1.value = ''; p2.value = ''; for (const c of checks) c.value = ''; overlay.remove(); resolve(r) }
     for (const n of [1, 2]) {
       const input = overlay.querySelector(`.nw-pass${n}`), show = overlay.querySelector(`.nw-show${n}`)
       show.addEventListener('click', () => {
@@ -419,15 +442,31 @@ function askNewWallet(cancelable = false) {
         input.type = hidden ? 'text' : 'password'; show.textContent = hidden ? '🙈 Hide' : '👁 Show'
       })
     }
+    overlay.querySelector('.nw-written').addEventListener('click', () => { step(2); checks[0].focus() })
+    overlay.querySelector('.nw-back').addEventListener('click', () => { err2.hidden = true; step(1) })
+    overlay.querySelector('.nw-checkgo').addEventListener('click', () => {
+      const wrong = checks.filter(c => c.value.trim().toLowerCase() !== list[Number(c.dataset.n) - 1]).map(c => c.dataset.n)
+      if (wrong.length) {
+        err2.textContent = (wrong.length > 1
+          ? `Words ${wrong.slice(0, -1).join(', ')} and ${wrong[wrong.length - 1]} do not match. Check your paper and type them again.`
+          : `Word ${wrong[0]} does not match. Check your paper and type it again.`) + ' No wallet exists until all three match.'
+        err2.hidden = false
+        return
+      }
+      err2.hidden = true; step(3); p1.focus()
+    })
     overlay.querySelector('.nw-make').addEventListener('click', () => {
       if (p1.value !== p2.value) { err.textContent = 'The two passphrases are not the same.'; err.hidden = false; return }
-      done(newSeedWallet(p1.value))
+      done({ mnemonic, key: keyFromMnemonic(mnemonic, p1.value), pass: p1.value })
     })
     overlay.querySelector('.nw-cancel')?.addEventListener('click', () => done(null))
     document.body.append(overlay)
-    p1.focus()
   })
 }
+
+const madeMessage = (pass) => pass
+  ? 'Your wallet is made and open, with a passphrase. You need the words and the passphrase to open it anywhere else.'
+  : 'Your wallet is made and open.'
 
 function markBackedUp() { localStorage.setItem(BACKED_UP_KEY, '1') }
 function needsSeedBackup() { return words != null && !localStorage.getItem(BACKED_UP_KEY) }
@@ -4837,10 +4876,8 @@ async function init() {
     const fresh = await askNewWallet(true)
     if (fresh == null) return
     await switchWallet(fresh.key, false, fresh.mnemonic, fresh.pass)
-    setStatus(fresh.pass
-      ? 'Your wallet is made and open, with a passphrase. You need the words and the passphrase to open it anywhere else.'
-      : 'New wallet created — back up your seed phrase!', 'ok')
-    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(fresh.mnemonic)
+    markBackedUp()
+    setStatus(madeMessage(fresh.pass), 'ok')
   }
   const notAside = 'This browser would not keep the open wallet aside, so nothing has been changed.'
   $('btnRestore').onclick = async () => {
@@ -4874,8 +4911,8 @@ async function init() {
     const fresh = await askNewWallet(true)
     if (fresh == null) return
     await switchWallet(fresh.key, false, fresh.mnemonic, fresh.pass)
-    setStatus('Exited watch-only — a fresh local wallet was created. Back up its seed phrase.', 'ok')
-    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(fresh.mnemonic)
+    markBackedUp()
+    setStatus(madeMessage(fresh.pass), 'ok')
   }
   $('btnSendBsv').onclick = () => void onSendBsv()
   $('btnSendBsvExport').onclick = () => void onSendBsvExport()
@@ -4956,7 +4993,8 @@ async function init() {
   if (loaded?.then === 'recover') await switchWallet(loaded.key, true, loaded.words ?? undefined, loaded.pass ?? '')
   if (loaded?.then === 'fresh') {
     await switchWallet(loaded.key, false, loaded.words ?? undefined, loaded.pass ?? '')
-    localStorage.removeItem(BACKED_UP_KEY); showSeedModal(loaded.words ?? '')
+    markBackedUp()
+    setStatus(madeMessage(loaded.pass), 'ok')
   }
   if (loaded?.then === 'import') {
     await switchWallet(loaded.key, false, loaded.words ?? undefined)
