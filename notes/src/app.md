@@ -2467,7 +2467,8 @@ one queue), and draws My NFTs again when either is new.
 function fxWhen(at: number): string | null
 ```
 
-When a time on the network's clock comes, on this machine's clock: null once the network has passed it; "in a few
+When a time on the network's clock comes, on this machine's clock: null once a spend sent now could state it (the
+network's time less a second reaches it, as onFoenxyzSpend locks a spend); "in a few
 minutes" when the estimate has passed and the network has not; "in about N min" within the hour; else "from about"
 a date and time.
 
@@ -2497,6 +2498,38 @@ function foenxyzCardEl(t: StoredToken): HTMLElement
 
 A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), its
 outpoint. A record whose script is not a beta 5 token says so, and nothing else.
+
+## foenxyzActionsEl
+
+```ts
+function foenxyzActionsEl(t: StoredToken, s: FoenxyzState): HTMLElement
+```
+
+A card's buttons, only those that can be sent now (his choice, 20 Dec). An egg: Replicate, which anyone may; and for
+the egg's holder, Transfer, Hatch once its block is mined and the network's time has reached the block's less 34
+minutes, and Burn. A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
+the last, Burst once 21 days have passed since its hatch. None in a watch-only wallet.
+
+## FX_DONE
+
+```ts
+const FX_DONE: Record<string, (params, s) => string>
+```
+
+What the status line says once each spend is sent. `FX_NOUN` names each spend in a sentence.
+
+## onFoenxyzSpend
+
+```ts
+async function onFoenxyzSpend(t: StoredToken, spend: string): Promise<void>
+```
+
+A card's button: the spend asked for, through `spendFoenxyz` (the wallet's coins, its confirm, its broadcast), as
+BRC-226's buttons send theirs. A transfer goes to the key typed above My NFTs; a price and a burst's fee and reward
+are asked for. A spend that waits (a hatch, an advance, a burst) states the network's time when it is sent, less a
+second, the time a spend can state and be final at once (his choice, 20 Dec: the time it is sent); a hatch brings the
+header of its egg's block (`getBlockHeaderBytes`). Once sent, the token spent is marked sent and each token the spend
+made for this wallet is kept.
 
 ## foenxyzTileEl
 

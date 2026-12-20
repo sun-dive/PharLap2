@@ -466,7 +466,8 @@ Relay-reported confirmation of a tx: its block height + block time (unix seconds
 
 At `try {`:
 
-Primary: BananaBlocks native /tx/{id} → { block_height, block_time, confirmations }.
+Primary: BananaBlocks native /tx/{id} → { block_height, block_time, block_hash, confirmations }. The block's hash is
+passed on too (`blockHash`, WoC's `blockhash` on the fallback), for a hatch to ask for its header.
 
 At `return h > 0 ? { blockHeight: h, time: (d?.block_time ?? 0) } : null`:
 
@@ -502,6 +503,18 @@ The network's time, as it judges a time lock: the median time of the last 11 blo
 behind the clock. A spend locked to a time is final only once this passes it, so a spend that waits is sent, and its
 lock time chosen, by this and not by the clock. Prefers BananaBlocks' WoC-compatible chain info, falling back to WoC,
 as getTxConfirmation does; both through the shared queue.
+
+### WalletProvider.getBlockHeaderBytes
+
+```ts
+async getBlockHeaderBytes(blockHash: string): Promise<Uint8Array>
+```
+
+A block's header, its 80 bytes as the block carries them, rebuilt from the fields BananaBlocks' WoC-compatible read
+gives (version, the previous block's hash, the merkle root, the time, the bits, the nonce), or WoC's when BananaBlocks
+cannot answer, both through the shared queue. Kept only if it hashes to the block asked for; otherwise the next source
+is asked, and if none answers so, it throws. A foenxyz hatch takes its traits from these bytes, and its covenant cannot
+tell a real header from a made one: the walk does, later, and this check does now.
 
 ### WalletProvider.getBlockHeader
 

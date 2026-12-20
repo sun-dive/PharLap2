@@ -2,7 +2,7 @@
 import { Tx } from '../impl/js/transaction.mjs'
 import { LockingScript, Script } from '../impl/js/script.mjs'
 import { Signer, wireToTxid } from '../impl/js/signer.mjs'
-import { toHex } from '../impl/js/bytes.mjs'
+import { toHex, readU32LE } from '../impl/js/bytes.mjs'
 import * as bip39 from '../impl/js/bip39.mjs'
 import { hexBytes, hexOf, utf8Of, sha256Bytes, hash160Bytes, addressFromPubHex, compressedPubKeyHex } from './bytes.js'
 import { WalletProvider } from './walletProvider.js'
@@ -17,7 +17,7 @@ import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress }
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
-import { scanIncomingFoenxyz } from './foenxyzBuilder.js'
+import { scanIncomingFoenxyz, spendFoenxyz } from './foenxyzBuilder.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
 import { isBmf, parseBmf, fmtLrcTime } from './bmf.js'
@@ -2867,7 +2867,7 @@ async function refreshFoenxyzClock(birds) {
 }
 
 function fxWhen(at) {
-  if (fxClock.mtp != null && fxClock.mtp >= at) return null
+  if (fxClock.mtp != null && fxClock.mtp - 1 >= at) return null
   const ms = (at + fxClock.lag) * 1000
   const d = new Date(ms)
   const left = ms - Date.now()
@@ -2922,9 +2922,132 @@ function foenxyzCardEl(t) {
     body.innerHTML = `<div class="token-name">${f.title}</div>` +
       f.lines.map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
       `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>${ids}`
+    if (!isWatchOnly()) body.append(foenxyzActionsEl(t, s))
   }
   card.append(thumb, body)
   return card
+}
+
+function foenxyzActionsEl(t, s) {
+  const actions = document.createElement('div')
+  actions.className = 'actions'
+  const button = (label, spend, primary = false) => {
+    const b = document.createElement('button')
+    b.textContent = label
+    if (!primary) b.className = 'secondary'
+    b.dataset.spend = spend
+    b.onclick = () => void onFoenxyzSpend(t, spend)
+    actions.append(b)
+  }
+  const held = toHex(s.holder) === pubKeyHex
+  if (s.phase === FOENXYZ_PHASE.EGG) {
+    button('Replicate', 'replicate', true)
+    if (!held) return actions
+    button('Transfer', 'transfer')
+    const born = fxBirthTimes.get(fxBirthTxId(t, s))
+    if (born != null && fxWhen(born - FX_HATCH_EARLY) == null) button('Hatch', 'hatch')
+    button('🔥 Burn', 'burn')
+  } else if (held) {
+    button('Transfer', 'transfer')
+    button('Price', 'price')
+    if (s.stage < FX_STAGES && fxWhen(s.advanced + FX_ADVANCE_AFTER) == null) button('Advance', 'advance')
+    if (fxWhen(s.hatched + FX_BURST_AFTER) == null) button('Burst', 'burst')
+  }
+  return actions
+}
+
+const FX_NOUN = { replicate: 'replica', transfer: 'transfer', hatch: 'hatch', burn: 'burn', price: 'price change', advance: 'advance', burst: 'burst' }
+
+const FX_DONE = {
+  replicate: () => 'Replicated: your new egg is in My NFTs.',
+  transfer: () => "Given: the new holder's wallet finds it with Check incoming.",
+  hatch: () => 'Hatched: your phoenix is in My NFTs.',
+  burn: () => 'Burned: its bond is back in your wallet.',
+  price: (p) => (p.newPrice > 0 ? `For sale at ${sats(p.newPrice)}.` : 'Taken off sale.'),
+  advance: (p, s) => `Advanced to stage ${s.stage + 1} of ${FX_STAGES}.`,
+  burst: () => 'Burst into an egg: it is in My NFTs.',
+}
+
+function fxAskSats(question, given) {
+  const v = (prompt(question, given) ?? '').trim()
+  if (v === '') return null
+  return /^\d+$/.test(v) && Number.isSafeInteger(Number(v)) ? Number(v) : NaN
+}
+
+async function onFoenxyzSpend(t, spend) {
+  const k = requireKey(); if (k == null) return
+  const s = fxState(t); if (s == null) return
+  const token = { txId: t.txId, outputIndex: t.outputIndex, satoshis: t.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(t.lockHex) }
+  const what = s.phase === FOENXYZ_PHASE.EGG ? 'egg' : 'phoenix'
+  const params = { spend, token }
+  const notYet = (opens, verb) => setStatus(`Not yet: this ${what} ${verb} ${fxWhen(opens)}.`, 'error')
+  let ask
+  try {
+    if (spend === 'transfer') {
+      const to = val('sendPubKey').toLowerCase()
+      if (!/^0[23][0-9a-f]{64}$/.test(to)) { setStatus("Enter the new holder's public key above (66 hex, starting 02 or 03).", 'error'); return }
+      params.newHolderPubKey = hexBytes(to)
+      ask = `Give this ${what} to ${short(to)}?\n\nIt leaves this wallet for theirs${s.price > 0 ? ', and its price goes back to 0' : ''}. ` +
+        'This spends {total} sats from your wallet: a 1-sat notice to them and the network fee.'
+    } else if (spend === 'replicate') {
+      ask = `Replicate this egg?\n\nYou get a new egg of your own. This spends {total} sats from your wallet: ${sats(s.fee)} to its owner, ` +
+        `${sats(s.reward)} to its holder${toHex(s.holder) === pubKeyHex ? ' (you)' : ''}, a ${sats(token.satoshis)} bond for your egg, and the network fee.`
+    } else if (spend === 'burn') {
+      ask = `Burn this egg and take back its ${sats(token.satoshis)} bond, less the network fee?\n\n⚠ This destroys the egg for good. It cannot be undone.`
+    } else if (spend === 'price') {
+      const p = fxAskSats('Price for this phoenix, in sats (0: not for sale):', String(s.price))
+      if (p == null) return
+      if (Number.isNaN(p)) { setStatus('A price is a whole number of sats, 0 or more.', 'error'); return }
+      params.newPrice = p
+      ask = (p > 0 ? `Put this phoenix up for sale at ${sats(p)}?\n\nAnyone who pays it to you takes the phoenix. ` : 'Take this phoenix off sale?\n\n') +
+        'This spends {total} sats from your wallet, the network fee.'
+    } else {
+      setStatus("Reading the network's time…")
+      const mtp = await provider.getMedianTime()
+      fxClock = { mtp, lag: Math.max(0, Math.floor(Date.now() / 1000) - mtp), at: Date.now() }
+      params.lockTime = mtp - 1
+      if (spend === 'hatch') {
+        const c = await provider.getTxConfirmation(fxBirthTxId(t, s))
+        if (c?.blockHash == null) { setStatus("This egg's block is not mined yet.", 'error'); return }
+        params.header = await provider.getBlockHeaderBytes(c.blockHash)
+        const opens = readU32LE(params.header, 68) - FX_HATCH_EARLY
+        if (params.lockTime < opens) { notYet(opens, 'hatches'); return }
+        ask = 'Hatch this egg?\n\nIts block decides its traits. This spends {total} sats from your wallet, the network fee.'
+      } else if (spend === 'advance') {
+        const opens = s.advanced + FX_ADVANCE_AFTER
+        if (params.lockTime < opens) { notYet(opens, 'advances'); return }
+        ask = `Advance this phoenix to stage ${s.stage + 1} of ${FX_STAGES}?\n\nThis spends {total} sats from your wallet, the network fee.`
+      } else {
+        const opens = s.hatched + FX_BURST_AFTER
+        if (params.lockTime < opens) { notYet(opens, 'bursts'); return }
+        const fee = fxAskSats('The fee each replica of its egg pays you, its owner, in sats (at least 1):', '1')
+        if (fee == null) return
+        const reward = fxAskSats("The reward each replica pays its egg's holder, in sats (at least 1):", '1')
+        if (reward == null) return
+        if (!(fee >= 1) || !(reward >= 1)) { setStatus('The fee and the reward are each at least 1 sat.', 'error'); return }
+        params.newFee = fee
+        params.newReward = reward
+        ask = `Burst this phoenix into an egg?\n\nYou become the egg's owner: each replica pays you ${sats(fee)} and its holder ${sats(reward)}. ` +
+          'This spends {total} sats from your wallet, the network fee.'
+      }
+    }
+    setStatus(`Preparing the ${FX_NOUN[spend]}…`)
+    const r = await spendFoenxyz(provider, k, { ...params, confirmSpend: total => confirm(`${ask.replace('{total}', total.toLocaleString())}\n\nProceed?`) })
+    store.markSent(t.txId, t.outputIndex)
+    for (const v of r.tokenVouts) {
+      const out = r.tx.outputs[v]
+      const now = parseFoenxyzScript(out.script)
+      if (now != null && toHex(now.holder) === pubKeyHex) {
+        store.add({ txId: r.txId, outputIndex: v, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value })
+      }
+    }
+    renderTokens()
+    setStatus(`✅ ${FX_DONE[spend](params, s)} Tx ${short(r.txId)}.`, 'ok')
+  } catch (e) {
+    const msg = (e).message
+    if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }
+    setStatus(`The ${FX_NOUN[spend]} failed: ${msg}`, 'error')
+  }
 }
 
 function foenxyzTileEl(t) {

@@ -7,13 +7,16 @@ import { toHex, fromHex, reversed } from '../impl/js/bytes.mjs'
 import { sha256 } from '../vendor/noble-hashes/sha2.js'
 import { p2pkhScript, serializeOutput } from './covenant.js'
 import { hash160Bytes } from './bytes.js'
-import { PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH } from './collectionBuilder.js'
+import {
+  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH, getSafeUtxos, selectFunding, spentSats, SPEND_CANCELLED,
+} from './collectionBuilder.js'
 import { foenxyzScript, parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE } from './foenxyz.js'
 
 const { EGG, PHOENIX } = FOENXYZ_PHASE
 const SCOPE = SIGHASH.ALL_FORKID
 const MAX_SIG_LEN = 73
 const FIT_TRIES = 1000
+const SPEND_BYTES = 4000
 const ZERO32 = new Uint8Array(32)
 const INPUTS = [
   ['spend', 'number'], ['newHolder', 'bytes'], ['lockTime', 'number'], ['header', 'bytes'],
@@ -180,6 +183,26 @@ export async function buildFoenxyzSpendTx(opts) {
     tokenVouts: covenantOutputs.flatMap((o, i) => (parseFoenxyzScript(o.script) != null ? [i] : [])),
     changeVout: changeSats > 0 ? changeVout : null,
   }
+}
+
+export async function spendFoenxyz(provider, key, params) {
+  const feePerKb = params.feePerKb ?? DEFAULT_FEE_PER_KB
+  const s = parseFoenxyzScript(Uint8Array.from(params.token.lockBytes))
+  if (s == null) throw new Error('foenxyz: not a beta 5 token')
+  const pays = params.spend === 'replicate' ? params.token.satoshis + (s.fee ?? 0) + (s.reward ?? 0)
+    : params.spend === 'buy' ? (s.price ?? 0)
+    : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS : 0
+  const selected = selectFunding(await getSafeUtxos(provider), pays + Math.ceil((SPEND_BYTES * feePerKb) / 1000) + 1000)
+  const funding = selected.map((utxo) => ({ utxo }))
+
+  const r = await buildFoenxyzSpendTx({ ...params, key, funding, feePerKb })
+  const change = r.changeVout != null ? r.tx.outputs[r.changeVout].value : 0
+  if (params.confirmSpend != null && !(await params.confirmSpend(spentSats(selected, change)))) throw new Error(SPEND_CANCELLED)
+  await provider.broadcast(r.tx.hex())
+  provider.registerPendingTx(r.txId,
+    [{ txId: params.token.txId, outputIndex: params.token.outputIndex }, ...selected.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
+    r.changeVout != null ? { outputIndex: r.changeVout, satoshis: change } : undefined)
+  return r
 }
 
 export async function buildFoenxyzMintTx(opts) {

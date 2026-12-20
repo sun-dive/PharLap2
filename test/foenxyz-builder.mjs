@@ -368,6 +368,46 @@ const built = cases.filter((c) => c.r)
      'what it finds carries its script and its bond')
 }
 
+// ── 7 · THROUGH THE WALLET'S COINS, ITS CONFIRM AND ITS BROADCAST (spendFoenxyz, as replicateEdition) ──────────────
+{
+  const coinOf = (key) => toHex(sha(`a coin of ${toHex(pub(key))}`))
+  const walletOf = (key) => {
+    const sent = [], pending = []
+    return { sent, pending, provider: {
+      getUtxos: async () => [{ txId: toHex(sha('a 1-sat marker')), outputIndex: 1, satoshis: 1, script: '' }, { txId: coinOf(key), outputIndex: 0, satoshis: 50000, script: '' }],
+      broadcast: async (hex) => { sent.push(hex); return 'WoC' },
+      registerPendingTx: (txId, spent, change) => { pending.push({ txId, spent, change }) },
+    } }
+  }
+  const asks = [
+    ['replicate', egg, BUYER, {}], ['transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER) }], ['hatch', toHatch, HOLDER, { header: HEADER, lockTime: L }],
+    ['burn', egg, HOLDER, {}], ['price', bird, HOLDER, { newPrice: 5000 }], ['buy', forSale, BUYER, {}],
+    ['advance', bird, HOLDER, { lockTime: H + 75600 }], ['burst', bird, HOLDER, BURST],
+  ]
+  const done = []
+  for (const [spend, state, key, o] of asks) {
+    const w = walletOf(key), token = tokenOf(state)
+    let asked = null
+    const r = await tryIt(() => B.spendFoenxyz(w.provider, key, { spend, token, ...o, confirmSpend: async (total) => { asked = total; return true } }))
+    if (r instanceof Error) { ok(false, `${spend}: ${r.message}`); continue }
+    done.push({ spend, key, token, w, r, asked, tx: Tx.parse(fromHex(w.sent[0] ?? '')) })
+  }
+  const verdicts = judge(done.flatMap((d) => [
+    { tx: d.w.sent[0], input: 0, lock: toHex(d.token.lockBytes), amount: d.token.satoshis, unlock: toHex(d.tx.inputs[0].script) },
+    ...d.tx.inputs.slice(1).map((inp, i) => ({ tx: d.w.sent[0], input: 1 + i, lock: toHex(d.key.lockingScript()), amount: 50000, unlock: toHex(inp.script) })),
+  ]))
+  ok(done.length === asks.length && verdicts.every((v) => v.ok),
+     `★★★ every spend, sent through the wallet's coins and broadcast, accepted whole by the judge: ${done.length} spends, ${verdicts.filter((v) => v.ok).length} of ${verdicts.length} inputs`)
+  ok(done.every((d) => d.w.sent.length === 1 && d.tx.inputs.length === 2 && toHex(reversed(d.tx.inputs[1].txid)) === coinOf(d.key)),
+     '★★ each paid from the wallet\'s coin, never its 1-sat marker')
+  ok(done.every((d) => d.asked === 50000 - d.tx.outputs[d.r.changeVout].value), 'the confirm asks with what leaves the wallet: its coin less the change')
+  ok(done.every((d) => d.w.pending[0]?.txId === d.r.txId && d.w.pending[0].spent[0].txId === d.token.txId && d.w.pending[0].spent[1].txId === coinOf(d.key) &&
+     d.w.pending[0].change.outputIndex === d.r.changeVout), 'each recorded as pending: the token and the coin spent, the change the wallet\'s next coin')
+  const w = walletOf(BUYER)
+  const e = await tryIt(() => B.spendFoenxyz(w.provider, BUYER, { spend: 'replicate', token: tokenOf(egg), confirmSpend: async () => false }))
+  ok(e instanceof Error && e.message === 'SPEND_CANCELLED' && w.sent.length === 0 && w.pending.length === 0, 'cancelled at the confirm: nothing broadcast, nothing recorded')
+}
+
 rmSync(tmp, { recursive: true, force: true })
 const kinds = [...new Set(cases.map((c) => c.kind))]
 for (const k of kinds) {

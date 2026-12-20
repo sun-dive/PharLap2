@@ -10,12 +10,14 @@
  * the wallet's history), everything else not found; with BananaBlocks down, WhatsOnChain answers. The requests reach
  * the test as the wallet's one queue sends them, every call after the one before it, and that is checked too. Opened at
  * localhost, the page asks its own /woc/ and /banana/ paths, which this test's server answers as the local proxy does.
- * The wallet's key never leaves the page: a token given to it is built here by another key.
+ * Its buttons send each spend through the wallet's own coins, confirm and broadcast, and jetmora's SV interpreter (found
+ * beside this repository) judges every transaction the page broadcast, whole. The wallet's key never leaves the page: a
+ * token given to it is built here by another key.
  *
  *   node test/foenxyz-browser.mjs [--shots <folder>]        (CHROMIUM=/path/to/chromium to choose the browser)
  */
 import { createServer } from 'node:http'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { readFile, mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -25,6 +27,7 @@ import { createHash } from 'node:crypto'
 import { link } from './link.mjs'
 import { Signer } from '../impl/js/signer.mjs'
 import { toHex } from '../impl/js/bytes.mjs'
+import { Tx } from '../impl/js/transaction.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -48,28 +51,42 @@ const raw = new Map()                                            // txid → its
 const unspent = new Map()                                        // script hash → rows
 let history = []
 let walletAddress = ''
+let coins = []                                                   // the wallet's coins, as WhatsOnChain lists them
+const broadcasts = []                                            // every transaction the page broadcast, once each
+const headers = new Map()                                        // block hash → its header, as both services give it
 let bananaDown = false
 let loads = 0
 const requests = []
 const BANANA = 'bananablocks.com', WOC = 'api.whatsonchain.com'
-function answer(url, method) {
+function answer(url, method, body = '') {
   const u = new URL(url)
   if (method === 'OPTIONS') return { status: 204, body: '' }
   const json = (v) => ({ status: 200, body: JSON.stringify(v), type: 'application/json' })
+  const sent = (hex) => {
+    const id = createHash('sha256').update(createHash('sha256').update(Buffer.from(hex, 'hex')).digest()).digest().reverse().toString('hex')
+    if (!raw.has(id)) { raw.set(id, hex); broadcasts.push({ id, hex }) }
+    return json(id)
+  }
   let m
   if (u.host === BANANA) {
     if (bananaDown) return null
+    if (u.pathname === '/api/v1/tx/broadcast' && method === 'POST') return sent(JSON.parse(body).rawtx)
     if (u.pathname === '/api/v1/bsv/main/chain/info') return json({ blocks: 980000, mediantime: MTP })
+    if ((m = /^\/api\/v1\/bsv\/main\/block\/([0-9a-f]{64})\/header$/.exec(u.pathname)) && headers.has(m[1])) return json(headers.get(m[1]))
     if ((m = /^\/api\/v1\/tx\/([0-9a-f]{64})$/.exec(u.pathname)) && blocks.has(m[1])) {
       const b = blocks.get(m[1])
-      return json({ txid: m[1], block_height: b.blockheight, block_time: b.blocktime, confirmations: 1 })
+      return json({ txid: m[1], block_height: b.blockheight, block_time: b.blocktime, block_hash: b.blockhash ?? null, confirmations: 1 })
     }
+    if ((m = /^\/api\/v1\/tx\/([0-9a-f]{64})$/.exec(u.pathname)) && raw.has(m[1])) return json({ txid: m[1], block_height: 0 })
     return { status: 404, body: '' }
   }
   if (u.host !== WOC) return null
   const p = u.pathname.replace(/^\/v1\/bsv\/main/, '')
   if (p === '/chain/info') return json({ blocks: 980000, mediantime: MTP })
+  if (p === '/tx/raw' && method === 'POST') return sent(JSON.parse(body).txhex)
+  if ((m = /^\/block\/([0-9a-f]{64})\/header$/.exec(p)) && headers.has(m[1])) return json(headers.get(m[1]))
   if ((m = /^\/tx\/hash\/([0-9a-f]{64})$/.exec(p))) return blocks.has(m[1]) ? json({ txid: m[1], ...blocks.get(m[1]) }) : { status: 404, body: '' }
+  if ((m = /^\/address\/(\w+)\/unspent\/all$/.exec(p)) && m[1] === walletAddress) return json({ result: coins })
   if ((m = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(p))) return raw.has(m[1]) ? { status: 200, body: raw.get(m[1]), type: 'text/plain' } : { status: 404, body: '' }
   if ((m = /^\/address\/(\w+)\/confirmed\/history$/.exec(p))) return json({ result: m[1] === walletAddress ? history : [] })
   if (/^\/address\/\w+\/(unconfirmed\/history|unspent\/all|unconfirmed\/unspent)$/.test(p)) return json({ result: [] })
@@ -86,7 +103,8 @@ const server = createServer(async (req, res) => {
   const api = path.startsWith('/woc/') ? `https://${WOC}${req.url.slice(4)}` : path.startsWith('/banana/') ? `https://${BANANA}${req.url.slice(7)}` : null
   if (api != null) {
     proxied.push({ url: api, method: req.method, host: new URL(api).host, at: Date.now(), load: loads })
-    const a = answer(api, req.method) ?? { status: 502, body: '' }
+    const body = await new Promise(r => { let b = ''; req.on('data', c => { b += c }); req.on('end', () => r(b)) })
+    const a = answer(api, req.method, body) ?? { status: 502, body: '' }
     res.writeHead(a.status, { 'content-type': a.type ?? 'text/plain' }); res.end(a.body); return
   }
   if (path.endsWith('/')) path += 'index.html'
@@ -110,6 +128,7 @@ if (devPort == null) { console.log('⚠ Chromium did not start (set CHROMIUM to 
 const tab = await (await fetch(`http://127.0.0.1:${devPort}/json/new?about:blank`, { method: 'PUT' })).json()
 ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r)
 let id = 0; const pending = new Map(); const waiters = []
+const dialogs = []; let replies = []
 const send = (method, params = {}) => new Promise(res => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })) })
 const CORS = [{ name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: '*' }, { name: 'Access-Control-Allow-Methods', value: 'GET, POST, OPTIONS' }]
 ws.onmessage = m => {
@@ -118,10 +137,16 @@ ws.onmessage = m => {
   if (d.method === 'Fetch.requestPaused') {
     const { requestId, request } = d.params
     requests.push({ url: request.url, method: request.method, host: new URL(request.url).host, at: Date.now(), load: loads })
-    const a = answer(request.url, request.method)
+    const body = request.postData ?? (request.postDataEntries ?? []).map(e => Buffer.from(e.bytes ?? '', 'base64').toString()).join('')
+    const a = answer(request.url, request.method, body)
     if (a == null) void send('Fetch.failRequest', { requestId, errorReason: 'NameNotResolved' })
     else void send('Fetch.fulfillRequest', { requestId, responseCode: a.status, body: Buffer.from(a.body).toString('base64'),
       responseHeaders: [...CORS, { name: 'Content-Type', value: a.type ?? 'text/plain' }] })
+  }
+  if (d.method === 'Page.javascriptDialogOpening') {
+    dialogs.push({ type: d.params.type, message: d.params.message })
+    const r = replies.shift() ?? { accept: true }
+    void send('Page.handleJavaScriptDialog', { accept: r.accept, ...(r.text != null ? { promptText: r.text } : {}) })
   }
   if (d.method) for (const w of [...waiters]) if (w.method === d.method) { waiters.splice(waiters.indexOf(w), 1); w.res(d) }
 }
@@ -312,6 +337,116 @@ try {
   ok(requests.slice(before).length === 0, `★ nothing sent from the page to the services directly (${requests.slice(before).length})`)
   const lp = pacedIn(here)
   ok(lp.n >= 3 && lp.least >= 250, `its ${lp.n} calls each at least ${lp.least} ms after the one before (the one queue, 300 ms)`)
+
+  console.log("8 · the buttons: each spend sent through the wallet, its transaction judged whole")
+  const JUDGE = resolve(join(ROOT, '..', 'jetmora', 'basic', 'test', 'spend-sv.php'))
+  let canJudge = existsSync(JUDGE)
+  try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { canJudge = false }
+  if (!canJudge) console.log(`⚪  NOT JUDGED  [the buttons' transactions: jetmora's judge is not at ${JUDGE}]`)
+  await go(BASE); await walletShown()
+  walletKey = Uint8Array.from(Buffer.from(await ev("document.getElementById('pubkey').textContent.trim()"), 'hex'))
+  walletAddress = await ev("document.getElementById('address').textContent.trim()")
+  const walletLock = Buffer.concat([Buffer.from([0x76, 0xa9, 0x14]), createHash('ripemd160').update(createHash('sha256').update(walletKey).digest()).digest(), Buffer.from([0x88, 0xac])]).toString('hex')
+  const COIN = { tx_hash: sha("the wallet's coin"), tx_pos: 0, value: 200000, height: 980000 }
+  coins = [COIN]
+  const B979 = { hash: '00000000000000001259f4e50896ed83c9df57f1cf9fe2514cf1bf6d51fdf4db', height: 979171, version: 550166528,
+    merkleroot: 'abe62e59aae69bc76d8a9ef2ce8597b3a77bd1de77de6a4ad1e49f6e18e0a588', time: 1796877454, nonce: 3686446392, bits: '1818fed4',
+    previousblockhash: '00000000000000000c9fa4d3319ba9edff6a5aba4fcad209b25f19d12ac0eb6a' }
+  headers.set(B979.hash, B979)
+  const u32 = (n) => [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff]
+  const back = (h) => [...Buffer.from(h, 'hex')].reverse()
+  const HEADER = Uint8Array.from([...u32(B979.version), ...back(B979.previousblockhash), ...back(B979.merkleroot), ...u32(B979.time), ...u32(parseInt(B979.bits, 16)), ...u32(B979.nonce)])
+  const birth = sha('an egg born in block 979,171')
+  blocks.set(birth, { blockheight: B979.height, blocktime: B979.time, blockhash: B979.hash })
+  const anEgg = (o) => egg({ fee: 500, reward: 200, laid: B979.time - 86400, ...o }, walletKey)
+  const P = record('a phoenix to price, advance and burst', F.foenxyzScript(bird({ stage: 20, price: 0, advanced: MTP - 80000, hatched: MTP - 22 * 86400 }, walletKey)))
+  const E1 = record('an egg to replicate, give and burn', F.foenxyzScript(anEgg({})))
+  const E2 = record('an egg born in block 979,171', F.foenxyzScript(anEgg({ born: Buffer.from(birth, 'hex').reverse() })))
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([P, E1, E2]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  const cardOf = (txId, i = 0) => `[...document.querySelectorAll('#tokens .fx-token')].find(k => k.querySelector('.copy-id')?.dataset.copy === '${txId}' && k.querySelector('.token-ids').textContent.endsWith(':${i}'))`
+  const buttonsOf = (txId, i = 0) => ev(`[...(${cardOf(txId, i)}?.querySelectorAll('button[data-spend]') ?? [])].map(b => b.dataset.spend).join(' ')`)
+  ok(await until(`${cardOf(E2.txId)}?.querySelector('button[data-spend="hatch"]') != null`, 15000), 'the egg whose block is past shows Hatch, once its block is read')
+  const shown = [await buttonsOf(P.txId), await buttonsOf(E1.txId), await buttonsOf(E2.txId)]
+  ok(shown.join(' | ') === 'transfer price advance burst | replicate transfer burn | replicate transfer hatch burn',
+     `★ each card shows the spends it can send now (an egg not yet mined, no Hatch): ${shown.join(' | ')}`)
+
+  const scripts = new Map([[`${P.txId}:0`, P.lockHex], [`${E1.txId}:0`, E1.lockHex], [`${E2.txId}:0`, E2.lockHex]])
+  const values = new Map([[`${COIN.tx_hash}:0`, COIN.value]])
+  const sentTxs = []
+  const statusNow = () => ev("document.getElementById('status').textContent")
+  async function spendVia(txId, i, spend, answers) {
+    replies = [...answers]
+    const before = broadcasts.length, said = dialogs.length, was = await statusNow()
+    const clicked = await ev(`(() => { const b = ${cardOf(txId, i)}?.querySelector('button[data-spend="${spend}"]'); if (!b) return false; b.click(); return true })()`)
+    if (!clicked) return { status: `no ${spend} button` }
+    await until(`(() => { const t = document.getElementById('status').textContent; return t !== ${JSON.stringify(was)} && /^(✅|Cancelled|The .* failed|Not yet|Enter|This egg)/.test(t) })()`, 30000)
+    const status = await statusNow()
+    const said2 = dialogs.slice(said)
+    if (broadcasts.length === before) return { status, said: said2 }
+    const hex = broadcasts[broadcasts.length - 1].hex, tx = Tx.parse(hex), id = tx.txid()
+    const spentKey = `${toHex(Uint8Array.from(tx.inputs[0].txid).reverse())}:${tx.inputs[0].vout}`
+    sentTxs.push({ spend, hex, tx, lock: scripts.get(spentKey), coins: tx.inputs.slice(1).map(x => values.get(`${toHex(Uint8Array.from(x.txid).reverse())}:${x.vout}`)) })
+    tx.outputs.forEach((o, k) => { scripts.set(`${id}:${k}`, toHex(o.script)); values.set(`${id}:${k}`, o.value) })
+    return { status, said: said2, tx, id, spentKey }
+  }
+  const stored = () => ev("JSON.parse(localStorage.getItem('p2:tokens'))")
+  const stateOf = (tx, k) => F.parseFoenxyzScript(tx.outputs[k].script)
+  const isSent = async (key) => (await stored()).find(t => `${t.txId}:${t.outputIndex}` === key)?.status === 'sent'
+  const isHeld = async (id, k) => (await stored()).some(t => t.txId === id && t.outputIndex === k && t.status === 'active' && t.kind === 'foenxyz')
+
+  const priced = await spendVia(P.txId, 0, 'price', [{ accept: true, text: '5000' }, { accept: true }])
+  ok(priced.tx != null && stateOf(priced.tx, 0).price === 5000 && /^✅ For sale at 5,000 sats\./.test(priced.status) && await isSent(`${P.txId}:0`) && await isHeld(priced.id, 0),
+     `Price: asked the price, then confirmed; the phoenix for sale at 5,000 sats, the old one marked sent, the new one held (${priced.status})`)
+  ok(priced.said?.[1]?.message.includes('This spends') && /for sale at 5,000 sats/.test(priced.said?.[1]?.message ?? ''), 'its confirm says what it does and what it spends')
+  ok(await until(`/for sale at 5,000 sats/.test(${cardOf(priced.id)}?.textContent ?? '')`), 'its card says so')
+
+  const advanced = await spendVia(priced.id, 0, 'advance', [{ accept: true }])
+  const a = advanced.tx && stateOf(advanced.tx, 0)
+  ok(a?.stage === 21 && a.advanced === MTP - 1 && advanced.tx.locktime === MTP - 1 && advanced.tx.inputs[0].sequence === 0xfffffffe && /^✅ Advanced to stage 21 of 21\./.test(advanced.status),
+     `★ Advance: stage 21, locked to the network's time when sent, and its time recorded as the advance (${advanced.status})`)
+  ok(await until(`/fully grown/.test(${cardOf(advanced.id)}?.textContent ?? '')`) && await buttonsOf(advanced.id) === 'transfer price burst', 'fully grown: no Advance any more')
+
+  const burst = await spendVia(advanced.id, 0, 'burst', [{ accept: true, text: '7' }, { accept: true, text: '3' }, { accept: true }])
+  const b = burst.tx && stateOf(burst.tx, 0)
+  ok(b?.phase === 1 && toHex(b.owner) === toHex(walletKey) && b.fee === 7 && b.reward === 3 && b.generation === 3 && b.laid === MTP - 1 && /^✅ Burst into an egg/.test(burst.status) && await isHeld(burst.id, 0),
+     `★ Burst: asked the fee and the reward, then confirmed; an egg this wallet owns, generation 3, laid at the network's time (${burst.status})`)
+
+  const twins = await spendVia(E1.txId, 0, 'replicate', [{ accept: true }])
+  ok(twins.tx != null && await isHeld(twins.id, 0) && await isHeld(twins.id, 1) && await isSent(`${E1.txId}:0`) && twins.tx.outputs[2].value === 500 && twins.tx.outputs[3].value === 200,
+     `Replicate: the egg back and the new one both held, its fee and reward paid (${twins.status})`)
+  ok(/200 sats to its holder \(you\)/.test(twins.said?.[0]?.message ?? ''), 'its confirm says the reward comes back to this wallet, its holder')
+
+  const hatched = await spendVia(E2.txId, 0, 'hatch', [{ accept: true }])
+  const h = hatched.tx && stateOf(hatched.tx, 0)
+  ok(h?.phase === 2 && toHex(h.traits) === toHex(B.hatchTraits(new Uint8Array(40).fill(63), HEADER)) && h.hatched === MTP - 1 && toHex(h.born) === toHex(Buffer.from(birth, 'hex').reverse()) &&
+     hatched.tx.locktime === MTP - 1 && /^✅ Hatched/.test(hatched.status),
+     `★★ Hatch: its block's real header read from BananaBlocks, its traits that header's dice, hatched at the network's time (${hatched.status})`)
+  ok(await until(`/Phoenix · generation 1 · stage 0 of 21/.test(${cardOf(hatched.id)}?.textContent ?? '')`), 'its card is a phoenix now')
+
+  const stranger = Signer.fromPrivateKey(new Uint8Array(32).fill(23)).publicKey()
+  await ev(`document.getElementById('sendPubKey').value = '${toHex(stranger)}', 1`)
+  const gave = await spendVia(twins.id, 1, 'transfer', [{ accept: true }])
+  ok(gave.tx != null && toHex(stateOf(gave.tx, 0).holder) === toHex(stranger) && gave.tx.outputs[1].value === 1 && await isSent(`${twins.id}:1`) && !(await isHeld(gave.id, 0)),
+     `Transfer: to the key typed above, with its 1-sat notice; gone from this wallet (${gave.status})`)
+
+  const burned = await spendVia(twins.id, 0, 'burn', [{ accept: true }])
+  ok(burned.tx != null && burned.tx.outputs.length === 1 && burned.tx.outputs[0].script.length === 25 && await isSent(`${twins.id}:0`) && /destroys the egg for good/.test(burned.said?.[0]?.message ?? ''),
+     `Burn: warned it cannot be undone; nothing but the change (${burned.status})`)
+
+  const sentSoFar = broadcasts.length
+  const cancelled = await spendVia(burst.id, 0, 'replicate', [{ accept: false }])
+  ok(cancelled.status === 'Cancelled: nothing was spent.' && broadcasts.length === sentSoFar && await isHeld(burst.id, 0), 'a confirm answered No: nothing broadcast, the egg still held')
+
+  ok(sentTxs.every(t => t.tx.outputs[t.tx.outputs.length - 1].script.length === 25 && toHex(t.tx.outputs[t.tx.outputs.length - 1].script) === walletLock && t.coins.every(v => v > 1)),
+     "every spend paid from the wallet's own coins, its change back to the wallet")
+  if (canJudge) {
+    const cases = sentTxs.flatMap(t => [{ tx: t.hex, input: 0, lock: t.lock, amount: 1, unlock: toHex(t.tx.inputs[0].script) },
+      ...t.tx.inputs.slice(1).map((x, k) => ({ tx: t.hex, input: 1 + k, lock: walletLock, amount: t.coins[k], unlock: toHex(x.script) }))])
+    const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+    ok(sentTxs.length === 7 && v.every(x => x.ok), `★★★ all ${sentTxs.length} transactions the page broadcast, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted${v.some(x => !x.ok) ? ` (${v.map((x, k) => x.ok ? '' : `${k}: ${x.error}`).filter(Boolean).join('; ')})` : ''}`)
+  }
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)
 }

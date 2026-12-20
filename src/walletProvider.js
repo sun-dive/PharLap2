@@ -1,4 +1,5 @@
-import { Tx } from '../impl/js/transaction.mjs'
+import { Tx, dsha256 } from '../impl/js/transaction.mjs'
+import { fromHex, toHex, reversed } from '../impl/js/bytes.mjs'
 import { SELF_PAIR } from './tokenProtocol.js'
 
 const WOC_BASE = (typeof location !== 'undefined' && location.hostname === 'localhost')
@@ -276,7 +277,7 @@ export class WalletProvider {
       if (resp.ok) {
         const d = await resp.json()
         const h = (d?.block_height ?? 0)
-        return h > 0 ? { blockHeight: h, time: (d?.block_time ?? 0) } : null
+        return h > 0 ? { blockHeight: h, time: (d?.block_time ?? 0), blockHash: d?.block_hash ?? null } : null
       }
     } catch { }
     const resp = await fetchWithRetry(`${WOC_BASE}/tx/hash/${txId}`)
@@ -284,7 +285,23 @@ export class WalletProvider {
     const d = await resp.json()
     const h = (d?.blockheight ?? 0)
     if (h <= 0) return null
-    return { blockHeight: h, time: (d?.blocktime ?? d?.time ?? 0) }
+    return { blockHeight: h, time: (d?.blocktime ?? d?.time ?? 0), blockHash: d?.blockhash ?? null }
+  }
+
+  async getBlockHeaderBytes(blockHash) {
+    const u32 = (n) => [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff]
+    const back = (hex) => Array.from(reversed(fromHex(hex)))
+    for (const base of [BANANA_WOC_BASE, WOC_BASE]) {
+      try {
+        const resp = await fetchWithRetry(`${base}/block/${blockHash}/header`)
+        if (!resp.ok) continue
+        const h = await resp.json()
+        const bytes = Uint8Array.from([...u32(h.version), ...back(h.previousblockhash), ...back(h.merkleroot),
+          ...u32(h.time), ...u32(parseInt(h.bits, 16)), ...u32(h.nonce)])
+        if (toHex(reversed(dsha256(bytes))) === blockHash) return bytes
+      } catch { }
+    }
+    throw new Error(`the header of block ${blockHash.slice(0, 16)}… could not be read`)
   }
 
   async getChainHeight() {

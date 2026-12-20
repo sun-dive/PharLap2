@@ -132,6 +132,27 @@ replicate's or a buy's new holder, the wallet's own unless given; a transfer's, 
 `newPrice`, `newFee`, `newReward`. A transfer adds the wallet's 1-sat notice to the new holder at output 1, as Phar Lap
 2's BRC-226 transfer does. `tokenVouts` are the outputs holding a token.
 
+## SPEND_BYTES
+
+```ts
+const SPEND_BYTES = 4000
+```
+
+The most a spend is expected to take, a replication with one coin being about 3,700 bytes: the fee the coins are
+picked to cover before the spend is built and its real fee set.
+
+## spendFoenxyz
+
+```ts
+export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, tokenVouts, changeVout }>
+```
+
+A spend sent, as `replicateEdition` sends a BRC-226 replication: the wallet's coins picked from `getSafeUtxos` (never
+a 1-sat coin) to cover what the spend pays out (a replica's fee, reward and bond; a buy's price; a transfer's 1-sat
+notice), the fee for `SPEND_BYTES`, and 1,000 sats to spare; the spend built (`buildFoenxyzSpendTx`); `confirmSpend`
+asked with what leaves the wallet, and nothing sent if it says no (`SPEND_CANCELLED`); then broadcast, and the token
+and the coins recorded as spent, the change as the wallet's next coin (`registerPendingTx`).
+
 ## buildFoenxyzMintTx
 
 ```ts
