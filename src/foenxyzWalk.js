@@ -59,8 +59,9 @@ async function hatchHeaderFault(header, egg, deps) {
   return null
 }
 
-export async function walkFoenxyz(outpoint, deps, { genesis = FOENXYZ_GENESIS, script = null } = {}) {
+export async function walkFoenxyz(outpoint, deps, { genesis = FOENXYZ_GENESIS, script = null, known = null } = {}) {
   const fail = (reason, depth) => ({ result: 'not proved', reason, steps: depth })
+  const proven = new Map()
   const read = new Map()
   const txOf = (id) => {
     if (!read.has(id)) read.set(id, Promise.resolve(deps.getTx(id)).then((tx) => (tx.txid() === id ? tx : null)))
@@ -106,6 +107,8 @@ export async function walkFoenxyz(outpoint, deps, { genesis = FOENXYZ_GENESIS, s
   }
 
   async function step(txid, vout, depth) {
+    const at = `${txid}:${vout}`
+    if (known?.has(at)) return { result: 'proved', steps: known.get(at) }
     if (depth > MAX_STEPS) return fail('it goes back further than the walk follows', depth)
     const tx = await txOf(txid)
     if (tx == null) return fail(forged(txid), depth)
@@ -115,7 +118,9 @@ export async function walkFoenxyz(outpoint, deps, { genesis = FOENXYZ_GENESIS, s
     const own = await inBlock(txid)
     if (own != null && own !== 'waiting') return fail(own, depth)
     const waiting = (back.waiting ?? 0) + (own === 'waiting' ? 1 : 0)
-    return waiting === 0 ? { result: 'proved', steps: back.steps + 1 } : { result: 'waiting', steps: back.steps + 1, waiting }
+    if (waiting > 0) return { result: 'waiting', steps: back.steps + 1, waiting }
+    proven.set(at, [back.steps + 1, toHex(tx.outputs[vout].script)])
+    return { result: 'proved', steps: back.steps + 1 }
   }
 
   const walked = new Map()
@@ -128,9 +133,10 @@ export async function walkFoenxyz(outpoint, deps, { genesis = FOENXYZ_GENESIS, s
   const [txid, at] = outpoint.split(':')
   if (script != null) {
     const tx = await txOf(txid)
-    if (tx == null) return fail(forged(txid), 0)
+    if (tx == null) return { ...fail(forged(txid), 0), proved: [] }
     const out = tx.outputs[Number(at)]
-    if (out == null || toHex(out.script) !== script.toLowerCase()) return fail(`output ${at} of ${short(txid)} is not this token: its script differs`, 0)
+    if (out == null || toHex(out.script) !== script.toLowerCase()) return { ...fail(`output ${at} of ${short(txid)} is not this token: its script differs`, 0), proved: [] }
   }
-  return from(txid, Number(at), 0)
+  const r = await from(txid, Number(at), 0)
+  return { ...r, proved: [...proven].map(([o, [n, s]]) => [o, n, s]) }
 }

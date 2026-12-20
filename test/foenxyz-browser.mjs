@@ -60,7 +60,7 @@ const headers = new Map()                                        // block hash �
 const heights = new Map()                                        // block height → its hash and Merkle root
 const proofs = new Map()                                         // txid → its Merkle proof, in the TSC form both services give
 const spentBy = new Map()                                        // txid:vout → the txid that spent it
-let bananaDown = false
+let bananaDown = false, wocDown = false
 let loads = 0
 const requests = []
 const BANANA = 'bananablocks.com', WOC = 'api.whatsonchain.com'
@@ -85,10 +85,15 @@ function answer(url, method, body = '') {
       return json({ txid: m[1], block_height: b.blockheight, block_time: b.blocktime, block_hash: b.blockhash ?? null, confirmations: 1 })
     }
     if ((m = /^\/api\/v1\/tx\/([0-9a-f]{64})$/.exec(u.pathname)) && raw.has(m[1])) return json({ txid: m[1], block_height: 0 })
+    // BananaBlocks answers WhatsOnChain's own reads at /api/v1/bsv/main, as measured; not its bulk POSTs
+    if (u.pathname.startsWith('/api/v1/bsv/main/') && method === 'GET') return wocAnswers(u.pathname.replace(/^\/api\/v1\/bsv\/main/, ''), method, body, json, sent)
     return { status: 404, body: '' }
   }
-  if (u.host !== WOC) return null
-  const p = u.pathname.replace(/^\/v1\/bsv\/main/, '')
+  if (u.host !== WOC || wocDown) return null
+  return wocAnswers(u.pathname.replace(/^\/v1\/bsv\/main/, ''), method, body, json, sent)
+}
+function wocAnswers(p, method, body, json, sent) {
+  let m
   if (p === '/chain/info') return json({ blocks: 980000, mediantime: MTP })
   if (p === '/tx/raw' && method === 'POST') return sent(JSON.parse(body).txhex)
   if ((m = /^\/block\/([0-9a-f]{64})\/header$/.exec(p)) && headers.has(m[1])) return json(headers.get(m[1]))
@@ -561,7 +566,8 @@ try {
     const gaveAway = await B.buildFoenxyzSpendTx({ spend: 'transfer', token: tokenOf(myGift), key: someoneElse, funding: theirCoin('the coin it was given with'), newHolderPubKey: someoneElse.publicKey() })
     for (const [t, r] of [[myEgg, replicatedByThem], [myBird, bought], [myGift, gaveAway]]) { raw.set(r.txId, r.tx.hex()); spentBy.set(`${t.txId}:0`, r.txId) }
     unspent.set(hashOfScript(myEgg.lockHex), [{ tx_hash: replicatedByThem.txId, tx_pos: 0, value: 1, height: 0 }])
-    await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([unreadable, phoenix, newEgg, moved, forged, tampered, myEgg, myBird, myGift]))}), localStorage.removeItem('p2:fxproved'), 1`)
+    const KEPT = `p2:fxproved:${V.genesis}`
+    await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([unreadable, phoenix, newEgg, moved, forged, tampered, myEgg, myBird, myGift]))}), localStorage.removeItem('p2:fxproved'), localStorage.removeItem('${KEPT}'), 1`)
     const from = requests.length
     await go(BASE); await walletShown()
     await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
@@ -601,9 +607,11 @@ try {
     ok(!here.some(q => q.url.includes(unreadable.txId)), 'a record whose script is not a token, first in the store: no line, nothing asked')
     const wp = pacedIn(requests.slice(from))
     ok(wp.n >= 40 && wp.least >= 250, `★ the walks' ${wp.n} calls through the one queue, each at least ${wp.least} ms after the one before`)
-    ok((await ev("JSON.parse(localStorage.getItem('p2:fxproved') ?? '{}')"))[hatchedOne] === 10, 'the proved phoenix remembered, 10 steps')
+    const keptNow = await ev(`JSON.parse(localStorage.getItem('${KEPT}') ?? '{}')`)
+    ok(keptNow[hatchedOne]?.[0] === 10 && keptNow[V.genesis]?.[0] === 0 && Object.keys(keptNow).length >= 12, `the proved phoenix kept, 10 steps, and every outpoint proved below it (${Object.keys(keptNow).length} kept)`)
     await shot('foenxyz-walk.png')
     const again = requests.length
+    wocDown = true
     await go(BASE); await walletShown()
     await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
     ok(await until(`${cardOf(phoenix.txId, 0)}?.querySelector('.fx-walk')?.textContent === '✓ proved back to the first egg, 10 steps'`, 3000), 'opened again: the phoenix proved at once')
@@ -611,6 +619,13 @@ try {
     const second = requests.slice(again)
     ok(!second.some(q => q.url.includes(`/tx/${phoenix.txId}/`)) && second.some(q => q.url.includes(`/tx/${UNMINED}/proof/tsc`)),
        `★ its walk not run again (nothing asked about its transaction), while the egg still waiting is walked again (${second.length} calls)`)
+    const proofsAgain = second.filter(q => /\/proof\/tsc$/.test(new URL(q.url).pathname))
+    const provedAgain = proofsAgain.filter(q => minedIds.some(id => q.url.includes(id)))
+    ok(proofsAgain.some(q => q.url.includes(UNMINED)) && provedAgain.length === 0,
+       `★★★ verified once, kept: on the way back none of the ${minedIds.length} proofs the walk verified is asked again, only the unmined step's (${provedAgain.length} asked again)`)
+    ok(await lineOf(newEgg) === '⏳ waiting for a block, 11 steps back to the first egg' && second.some(q => q.host === WOC),
+       `★★★ WhatsOnChain refusing, as its 429 reaches a page: the egg still reads as waiting for a block, not "Failed to fetch" (${await lineOf(newEgg)})`)
+    wocDown = false
   }
 
   console.log("11 · a phoenix's buy link: shared by its holder, opened and bought in another wallet")

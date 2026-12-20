@@ -2474,8 +2474,11 @@ const fxWalks: Map<string, { result: 'proved' | 'waiting' | 'not proved' | 'unre
 Each card's walk back to the first egg (`walkFoenxyz`), by its outpoint. The card's own script goes with it, so a
 record changed to show a state its token does not have on chain is not proved.
 
-- A proof is kept in this browser (`p2:fxproved`, outpoint to steps), so a proved token is not walked again.
-- A card that moves on, or is gone, is forgotten there.
+- Verified once, kept: every outpoint a walk proves back to the first egg, not only the cards', is kept in this
+  browser with its steps and its script's hash (`fxKeepProved`), one cache per first egg
+  (`p2:fxproved:<first egg>`), so the launch's first egg starts afresh. A walk stops at the first kept outpoint
+  (`fxKnown`): a token whose history is already proved costs only its own new steps.
+- A spent outpoint stays kept: its history is still proved, and a token that moved on walks back to it.
 - A walk not proved, waiting for a block, or unread runs again after 10 minutes at most (FX_WALK_AGAIN), when My NFTs
   is next drawn. Nothing polls.
 
@@ -2495,7 +2498,9 @@ history ask for each once. Nothing missing is kept.
 function fxRecall(birds: StoredToken[]): void
 ```
 
-Proofs kept in this browser, read before the cards are drawn, so a proved card says so at once.
+Proofs kept in this browser, read before the cards are drawn, so a proved card says so at once: only when the card's
+own script is the one that outpoint was proved with (`fxScriptHash`). A record changed to show another state is walked,
+and refused.
 
 ## fxNeedsWalk
 

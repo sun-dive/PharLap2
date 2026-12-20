@@ -36,7 +36,11 @@ rmSync(tmp, { recursive: true, force: true })
 function chain(change = {}) {
   const missing = []
   const tx = { ...V.seen.tx, ...(change.tx ?? {}) }
-  const answer = (kind, map, key) => { if (!(key in map)) { missing.push(`${kind} ${key}`); throw new Error(`not recorded: ${kind} ${key}`) } return map[key] }
+  const hidden = new Set(change.hide ?? [])
+  const answer = (kind, map, key) => {
+    if (!(key in map) || ((kind === 'tx' || kind === 'proof') && hidden.has(key))) { missing.push(`${kind} ${key}`); throw new Error(`not recorded: ${kind} ${key}`) }
+    return map[key]
+  }
   return {
     missing,
     deps: {
@@ -48,7 +52,7 @@ function chain(change = {}) {
     },
   }
 }
-const walk = (outpoint, change, script) => { const c = chain(change); return W.walkFoenxyz(outpoint, c.deps, { genesis: V.genesis, script }).then((r) => ({ ...r, missing: c.missing }), (e) => ({ result: 'threw', reason: e.message, missing: c.missing })) }
+const walk = (outpoint, change, script, known) => { const c = chain(change); return W.walkFoenxyz(outpoint, c.deps, { genesis: V.genesis, script, known }).then((r) => ({ ...r, missing: c.missing }), (e) => ({ result: 'threw', reason: e.message, missing: c.missing })) }
 const idOf = (hex) => Tx.parse(hex).txid()
 const [phoenix, theirEgg] = V.walks
 const hatchId = phoenix.outpoint.split(':')[0]
@@ -171,6 +175,26 @@ bc[bc.length - 9] = { op: 1, data: Uint8Array.of(4) }; burnt.inputs[0].script = 
 const coin = rep.inputs[1]
 ok(out(burnt, realEggId, realEgg.vout) === '[]' && out(rep, toHex(reversed(coin.txid)), coin.vout) === '[]' && out(rep, hatchId, 0) === '[]',
    'none for a burn, for its own coin, or for an outpoint it does not spend')
+
+console.log('7 · verified once, kept: a walk stops where a proof is already kept')
+const eggWalk = await walk(theirEgg.outpoint)
+const kept = new Map(eggWalk.proved.map(([o, n]) => [o, n]))
+const scriptOf = (o) => toHex(Tx.parse(V.seen.tx[o.split(':')[0]]).outputs[Number(o.split(':')[1])].script)
+ok(eggWalk.result === 'proved' && kept.size === 12 && kept.get(theirEgg.outpoint) === 11 && kept.get(V.genesis) === 0,
+   `★★ a proved walk gives back every outpoint on its path, each with its own steps (${kept.size}, the egg 11, the first egg 0)`)
+ok(eggWalk.proved.every(([o, , s]) => s === scriptOf(o)), "★★ …and each with the script it proved, so a record can be held to it")
+const eggOfHatch = `${eggId}:${hatchTx.inputs[0].vout}`
+const below = Object.keys(V.seen.tx).filter((id) => id !== hatchId && id !== eggId)
+const known = new Map([[eggOfHatch, 9]])
+const r18 = await walk(phoenix.outpoint, { hide: below }, undefined, known)
+ok(r18.result === 'proved' && r18.steps === 10 && r18.missing.length === 0 && new Map(r18.proved.map(([o, n]) => [o, n])).get(phoenix.outpoint) === 10 && !r18.proved.some(([o]) => o === eggOfHatch),
+   `★★★ the phoenix, its egg's outpoint already kept: proved in 10 steps, nothing below its egg read (${r18.result}${r18.missing.length ? `; asked ${r18.missing.join(', ')}` : ''})`)
+const r19 = await walk(phoenix.outpoint, { proof: { [hatchId]: null } })
+const kept19 = new Map(r19.proved.map(([o, n]) => [o, n]))
+ok(r19.result === 'waiting' && !kept19.has(phoenix.outpoint) && kept19.get(eggOfHatch) === 9 && kept19.get(V.genesis) === 0,
+   '★ a walk waiting for a block still keeps everything below it that is proved')
+const r20 = await walk(phoenix.outpoint, { hide: Object.keys(V.seen.tx).filter((id) => id !== hatchId) }, toHex(hatchTx.outputs[0].script), new Map([[phoenix.outpoint, 10]]))
+ok(r20.result === 'proved' && r20.steps === 10 && r20.missing.length === 0, 'a card already kept as proved: its own script checked, nothing else read')
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [foenxyz walk · replayed from the chain, every cheat built from real transactions]`)
 process.exit(fail === 0 ? 0 : 1)

@@ -92,11 +92,17 @@ So no other real block passes, and a hatcher cannot pick the block with the best
 ## walkFoenxyz
 
 ```ts
-export async function walkFoenxyz(outpoint: string, deps, { genesis = FOENXYZ_GENESIS, script = null } = {}):
-  Promise<{ result: 'proved' | 'waiting' | 'not proved'; steps: number; waiting?: number; reason?: string }>
+export async function walkFoenxyz(outpoint: string, deps, { genesis = FOENXYZ_GENESIS, script = null, known = null } = {}):
+  Promise<{ result: 'proved' | 'waiting' | 'not proved'; steps: number; waiting?: number; reason?: string;
+    proved: [outpoint: string, steps: number, script: string][] }>
 ```
 
 With `script`, the token shown (its script, in hex) must be the one at the outpoint on chain.
+
+Verified once, kept. With `known` (`has(outpoint)`, `get(outpoint)` → its steps back to the first egg, already
+proved), a walk stops at a known outpoint: nothing below it is read again. It gives back `proved`: every outpoint it
+proved on the way, with its steps and the script it proved, for the caller to keep. A walk waiting for a block still
+gives back what below it is proved.
 
 `deps`:
 

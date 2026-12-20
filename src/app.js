@@ -18,7 +18,7 @@ import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
 import { scanIncomingFoenxyz, spendFoenxyz, mintFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
-import { walkFoenxyz, tokenOutputsOf } from './foenxyzWalk.js'
+import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
 import { isBmf, parseBmf, fmtLrcTime } from './bmf.js'
@@ -2867,20 +2867,37 @@ async function refreshFoenxyzClock(birds) {
   if (changed) renderTokens(true)
 }
 
-const FX_PROVED_KEY = 'p2:fxproved'
+const FX_PROVED_KEY = `p2:fxproved:${FOENXYZ_GENESIS}`
 const FX_WALK_AGAIN = 600000
 const FX_FOLLOW_HOPS = 1000
 const fxWalks = new Map()
 let fxWalking = false
 let fxTipsAt = 0
 const fxOutpoint = (t) => `${t.txId}:${t.outputIndex}`
-const fxProved = () => { try { return JSON.parse(localStorage.getItem(FX_PROVED_KEY) ?? '{}') } catch { return {} } }
-function fxKeepProved(at, steps) {
-  try {
-    const kept = fxProved()
-    if (steps == null) delete kept[at]; else kept[at] = steps
-    localStorage.setItem(FX_PROVED_KEY, JSON.stringify(kept))
-  } catch { }
+let fxProvedKept = null
+const fxScriptHash = (lockHex) => hexOf(sha256Bytes(hexBytes(lockHex ?? '')))
+function fxProved() {
+  if (fxProvedKept == null) {
+    fxProvedKept = new Map()
+    try {
+      for (const [at, v] of Object.entries(JSON.parse(localStorage.getItem(FX_PROVED_KEY) ?? '{}'))) {
+        if (Array.isArray(v) && Number.isSafeInteger(v[0]) && typeof v[1] === 'string') fxProvedKept.set(at, v)
+      }
+    } catch { }
+    try { localStorage.removeItem('p2:fxproved') } catch { }
+  }
+  return fxProvedKept
+}
+const fxKnown = { has: (at) => fxProved().has(at), get: (at) => fxProved().get(at)[0] }
+function fxKeepProved(proved) {
+  const kept = fxProved()
+  let added = false
+  for (const [at, n, script] of proved) {
+    const h = fxScriptHash(script)
+    if (kept.get(at)?.[0] !== n || kept.get(at)?.[1] !== h) { kept.set(at, [n, h]); added = true }
+  }
+  if (!added) return
+  try { localStorage.setItem(FX_PROVED_KEY, JSON.stringify(Object.fromEntries(kept))) } catch { }
 }
 function fxOnce(find) {
   const found = new Map()
@@ -2902,7 +2919,8 @@ function fxRecall(birds) {
   const proved = fxProved()
   for (const t of birds) {
     const at = fxOutpoint(t)
-    if (!fxWalks.has(at) && proved[at] != null) fxWalks.set(at, { result: 'proved', steps: proved[at], at: Date.now() })
+    const k = proved.get(at)
+    if (!fxWalks.has(at) && k != null && k[1] === fxScriptHash(t.lockHex)) fxWalks.set(at, { result: 'proved', steps: k[0], at: Date.now() })
   }
 }
 function fxNeedsWalk(t) {
@@ -2943,7 +2961,6 @@ async function fxFollow(t) {
   try { at = await fxTip({ txId: t.txId, outputIndex: t.outputIndex }, pubKeyHex) } catch { return false }
   if (at != null && at.txId === t.txId && at.outputIndex === t.outputIndex) return false
   store.markSent(t.txId, t.outputIndex)
-  fxKeepProved(fxOutpoint(t), null)
   if (at != null) store.add({ txId: at.txId, outputIndex: at.outputIndex, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: at.lockHex, tokenSats: at.tokenSats })
   return true
 }
@@ -2959,9 +2976,9 @@ async function refreshFoenxyzWalks(birds) {
     for (;;) {
       const t = store.active().find(fxNeedsWalk)
       if (t == null) break
-      const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex }).catch(e => ({ result: 'unread', reason: (e).message }))
+      const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex, known: fxKnown }).catch(e => ({ result: 'unread', reason: (e).message }))
       fxWalks.set(fxOutpoint(t), { ...r, at: Date.now() })
-      if (r.result === 'proved') fxKeepProved(fxOutpoint(t), r.steps)
+      fxKeepProved(r.proved ?? [])
       renderTokens(true)
     }
   } finally {
@@ -3118,8 +3135,9 @@ async function openFxLink(outpoint) {
   showFxCard(t)
   setStatus(s.phase !== FOENXYZ_PHASE.PHOENIX ? 'An egg: anyone can replicate it.'
     : s.price > 0 ? `For sale at ${sats(s.price)}, straight from its holder's wallet.` : 'This phoenix is not for sale.', s.phase === FOENXYZ_PHASE.PHOENIX && !(s.price > 0) ? 'error' : 'info')
-  const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex }).catch(e => ({ result: 'unread', reason: (e).message }))
+  const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex, known: fxKnown }).catch(e => ({ result: 'unread', reason: (e).message }))
   fxWalks.set(fxOutpoint(t), { ...r, at: Date.now() })
+  fxKeepProved(r.proved ?? [])
   if ($('tokenModal').style.display === 'flex' && $('tokenModalBody').querySelector('.fx-token')?.dataset.outpoint === fxOutpoint(t)) showFxCard(t)
 }
 
