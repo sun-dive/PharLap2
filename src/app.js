@@ -3042,7 +3042,7 @@ async function onFoenxyzSpend(t, spend) {
       }
     }
     renderTokens()
-    setStatus(`✅ ${FX_DONE[spend](params, s)} Tx ${short(r.txId)}.`, 'ok')
+    setStatusHtml(`✅ ${escapeHtml(FX_DONE[spend](params, s))} Tx ${idChip(r.txId)}.`, 'ok')
   } catch (e) {
     const msg = (e).message
     if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }
@@ -3068,7 +3068,7 @@ async function onFoenxyzMint() {
     })
     store.add({ txId: r.txId, outputIndex: 0, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(r.tx.outputs[0].script), tokenSats: r.tx.outputs[0].value })
     renderTokens()
-    setStatus(`✅ Minted a first phoenix: it is in My NFTs. Tx ${short(r.txId)}.`, 'ok')
+    setStatusHtml(`✅ Minted a first phoenix: it is in My NFTs. Tx ${idChip(r.txId)}.`, 'ok')
   } catch (e) {
     const msg = (e).message
     if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }

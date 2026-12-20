@@ -399,6 +399,7 @@ try {
   const priced = await spendVia(P.txId, 0, 'price', [{ accept: true, text: '5000' }, { accept: true }])
   ok(priced.tx != null && stateOf(priced.tx, 0).price === 5000 && /^✅ For sale at 5,000 sats\./.test(priced.status) && await isSent(`${P.txId}:0`) && await isHeld(priced.id, 0),
      `Price: asked the price, then confirmed; the phoenix for sale at 5,000 sats, the old one marked sent, the new one held (${priced.status})`)
+  ok(await ev(`document.querySelector('#status .copyid')?.dataset.full`) === priced.id, "the status line's Tx is click-to-copy, as Phar Lap 2 shows a transaction (idChip)")
   ok(priced.said?.[1]?.message.includes('This spends') && /for sale at 5,000 sats/.test(priced.said?.[1]?.message ?? ''), 'its confirm says what it does and what it spends')
   ok(await until(`/for sale at 5,000 sats/.test(${cardOf(priced.id)}?.textContent ?? '')`), 'its card says so')
 
@@ -470,6 +471,7 @@ try {
   ok(m0?.phase === 2 && toHex(m0.owner) === toHex(walletKey) && toHex(m0.holder) === toHex(walletKey) && m0.traits.every(v => v === 63) && m0.generation === 1 &&
      m0.hatched === MTP - 1 - 1814400 && m0.advanced === m0.hatched && m0.price === 0 && m0.stage === 0 && minted.tx.outputs[0].value === 1 && /^✅ Minted a first phoenix/.test(minted.status),
      `★ Mint: a plain phoenix of generation 1 for this wallet, a 1-sat bond, its hatch 21 days back by the network's clock (${minted.status})`)
+  ok(await ev(`document.querySelector('#status .copyid')?.dataset.full`) === minted.id, "the mint's Tx is click-to-copy too")
   await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
   ok(await until(`${cardOf(minted.id)} != null`) && await buttonsOf(minted.id) === 'transfer price advance burst', 'it shows in My NFTs, ready to burst at once')
 
