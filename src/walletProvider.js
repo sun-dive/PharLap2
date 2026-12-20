@@ -30,12 +30,63 @@ export const useTransport = (h) => { chainHttp = h }
 
 const delay = (ms) => chainHttp.sleep(ms)
 
-function queuedFetch(url, init) {
-  return chainHttp.request(url, init)
+export function queuedFetch(url, init, opts) {
+  return chainHttp.request(url, init, opts)
 }
 
 async function fetchWithRetry(url, init) {
   return await chainHttp.request(url, init)
+}
+
+export const SWITCH_ROUNDS = 4
+const NOT_FOUND = Symbol('not found')
+class NoAnswer extends Error {}
+
+async function ask(url, init) {
+  let resp
+  try { resp = await chainHttp.request(url, init) } catch (e) { throw new NoAnswer(`${url} gave no answer (${e?.message ?? e})`) }
+  if (resp.status === 429 || resp.status >= 500) throw new NoAnswer(`${url} answered ${resp.status}`)
+  return resp
+}
+
+async function jsonOf(resp, url) {
+  try { return await resp.json() } catch { throw new NoAnswer(`${url} answered with something that is not JSON`) }
+}
+
+async function eitherService(tries) {
+  let quiet = null
+  for (let round = 0; round < SWITCH_ROUNDS; round++) {
+    if (round > 0) await delay(500 * round)
+    let notFound = false
+    for (const t of tries) {
+      try {
+        const v = await t()
+        if (v !== NOT_FOUND) return v
+        notFound = true
+      } catch (e) {
+        if (!(e instanceof NoAnswer)) throw e
+        quiet = e
+      }
+    }
+    if (notFound) return NOT_FOUND
+  }
+  throw quiet
+}
+
+const bothServices = () => [BANANA_WOC_BASE, WOC_BASE]
+
+async function read(path, init) {
+  let missing = null
+  const r = await eitherService(bothServices().map((base) => async () => {
+    const resp = await ask(`${base}${path}`, init)
+    if (resp.status === 404) { missing = resp; return NOT_FOUND }
+    return resp
+  }))
+  return r === NOT_FOUND ? missing : r
+}
+
+function hexIsTx(hex, txId) {
+  try { return toHex(reversed(dsha256(fromHex(hex)))) === txId } catch { return false }
 }
 
 export class WalletProvider {
@@ -222,9 +273,15 @@ export class WalletProvider {
     const pending = this.rawInFlight.get(txId)
     if (pending) return pending
     const p = (async () => {
-      const resp = await fetchWithRetry(`${WOC_BASE}/tx/${txId}/hex`)
-      if (!resp.ok) throw new Error(`WoC raw TX fetch failed: ${resp.status}`)
-      const hex = await resp.text()
+      const hex = await eitherService(bothServices().map((base) => async () => {
+        const resp = await ask(`${base}/tx/${txId}/hex`)
+        if (resp.status === 404) return NOT_FOUND
+        if (!resp.ok) throw new Error(`raw TX fetch failed: ${resp.status}`)
+        const text = (await resp.text()).trim()
+        if (!hexIsTx(text, txId)) throw new NoAnswer(`${base} sent bytes that are not ${txId.slice(0, 12)}…`)
+        return text
+      }))
+      if (hex === NOT_FOUND) throw new Error('raw TX fetch failed: 404')
       this.txCache.set(txId, hex)
       return hex
     })()
@@ -248,9 +305,9 @@ export class WalletProvider {
   }
 
   async getOutputScriptHexCapped(txId, index, maxBytes = 512 * 1024) {
-    const resp = await fetchWithRetry(`${WOC_BASE}/tx/${txId}/out/${index}/hex`)
+    const resp = await read(`/tx/${txId}/out/${index}/hex`)
     if (resp.status === 404) return null
-    if (!resp.ok) throw new Error(`WoC output fetch failed: ${resp.status}`)
+    if (!resp.ok) throw new Error(`output fetch failed: ${resp.status}`)
     const capHex = maxBytes * 2
     const cl = Number(resp.headers.get('content-length') ?? 0)
     if (cl > capHex) { try { await resp.body?.cancel() } catch { } return 'oversized' }
@@ -272,60 +329,70 @@ export class WalletProvider {
   }
 
   async getTxConfirmation(txId) {
-    try {
-      const resp = await fetchWithRetry(`${BANANA_BASE}/tx/${txId}`)
-      if (resp.ok) {
-        const d = await resp.json()
+    const r = await eitherService([
+      async () => {
+        const url = `${BANANA_BASE}/tx/${txId}`
+        const resp = await ask(url)
+        if (!resp.ok) return NOT_FOUND
+        const d = await jsonOf(resp, url)
         const h = (d?.block_height ?? 0)
         return h > 0 ? { blockHeight: h, time: (d?.block_time ?? 0), blockHash: d?.block_hash ?? null } : null
-      }
-    } catch { }
-    const resp = await fetchWithRetry(`${WOC_BASE}/tx/hash/${txId}`)
-    if (!resp.ok) return null
-    const d = await resp.json()
-    const h = (d?.blockheight ?? 0)
-    if (h <= 0) return null
-    return { blockHeight: h, time: (d?.blocktime ?? d?.time ?? 0), blockHash: d?.blockhash ?? null }
+      },
+      async () => {
+        const url = `${WOC_BASE}/tx/hash/${txId}`
+        const resp = await ask(url)
+        if (!resp.ok) return NOT_FOUND
+        const d = await jsonOf(resp, url)
+        const h = (d?.blockheight ?? 0)
+        return h > 0 ? { blockHeight: h, time: (d?.blocktime ?? d?.time ?? 0), blockHash: d?.blockhash ?? null } : null
+      },
+    ])
+    return r === NOT_FOUND ? null : r
   }
 
   async getBlockHeaderBytes(blockHash) {
     const u32 = (n) => [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff]
     const back = (hex) => Array.from(reversed(fromHex(hex)))
-    for (const base of [BANANA_WOC_BASE, WOC_BASE]) {
+    const r = await eitherService(bothServices().map((base) => async () => {
+      const url = `${base}/block/${blockHash}/header`
+      const resp = await ask(url)
+      if (!resp.ok) return NOT_FOUND
+      const h = await jsonOf(resp, url)
+      let bytes = null
       try {
-        const resp = await fetchWithRetry(`${base}/block/${blockHash}/header`)
-        if (!resp.ok) continue
-        const h = await resp.json()
-        const bytes = Uint8Array.from([...u32(h.version), ...back(h.previousblockhash), ...back(h.merkleroot),
+        bytes = Uint8Array.from([...u32(h.version), ...back(h.previousblockhash), ...back(h.merkleroot),
           ...u32(h.time), ...u32(parseInt(h.bits, 16)), ...u32(h.nonce)])
-        if (toHex(reversed(dsha256(bytes))) === blockHash) return bytes
       } catch { }
-    }
-    throw new Error(`the header of block ${blockHash.slice(0, 16)}… could not be read`)
+      if (bytes == null || toHex(reversed(dsha256(bytes))) !== blockHash) throw new NoAnswer(`${url} sent a header that is not that block's`)
+      return bytes
+    }))
+    if (r === NOT_FOUND) throw new Error(`the header of block ${blockHash.slice(0, 16)}… could not be read`)
+    return r
   }
 
   async getChainHeight() {
-    const resp = await fetchWithRetry(`${WOC_BASE}/chain/info`)
-    if (!resp.ok) throw new Error(`WoC chain info fetch failed: ${resp.status}`)
+    const resp = await read('/chain/info')
+    if (!resp.ok) throw new Error(`chain info fetch failed: ${resp.status}`)
     const data = await resp.json()
     return (data?.blocks ?? 0)
   }
 
   async getMedianTime() {
-    const read = async (base, name) => {
-      const resp = await fetchWithRetry(`${base}/chain/info`)
-      if (!resp.ok) throw new Error(`${name} chain info fetch failed: ${resp.status}`)
-      const t = (await resp.json())?.mediantime
-      if (!Number.isSafeInteger(t) || t <= 0) throw new Error(`${name} chain info has no median time`)
+    const r = await eitherService(bothServices().map((base) => async () => {
+      const url = `${base}/chain/info`
+      const resp = await ask(url)
+      if (!resp.ok) throw new NoAnswer(`${url} answered ${resp.status}`)
+      const t = (await jsonOf(resp, url))?.mediantime
+      if (!Number.isSafeInteger(t) || t <= 0) throw new NoAnswer(`${url} has no median time`)
       return t
-    }
-    try { return await read(BANANA_WOC_BASE, 'BananaBlocks') } catch { }
-    return await read(WOC_BASE, 'WoC')
+    }))
+    if (r === NOT_FOUND) throw new Error('chain info has no median time')
+    return r
   }
 
   async getBlockHeader(height) {
-    const hashResp = await fetchWithRetry(`${WOC_BASE}/block/height/${height}`)
-    if (!hashResp.ok) throw new Error(`WoC block height fetch failed: ${hashResp.status}`)
+    const hashResp = await read(`/block/height/${height}`)
+    if (!hashResp.ok) throw new Error(`block height fetch failed: ${hashResp.status}`)
     const hashBody = await hashResp.text()
 
     let blockHash
@@ -350,8 +417,8 @@ export class WalletProvider {
     } catch {
     }
 
-    const headerResp = await fetchWithRetry(`${WOC_BASE}/block/${blockHash}/header`)
-    if (!headerResp.ok) throw new Error(`WoC block header fetch failed: ${headerResp.status}`)
+    const headerResp = await read(`/block/${blockHash}/header`)
+    if (!headerResp.ok) throw new Error(`block header fetch failed: ${headerResp.status}`)
     const hdr = await headerResp.json()
 
     return {
@@ -364,9 +431,9 @@ export class WalletProvider {
   }
 
   async getAddressHistory(address = this.getAddress()) {
-    const resp = await fetchWithRetry(`${WOC_BASE}/address/${address}/history`)
+    const resp = await read(`/address/${address}/history`)
     if (resp.status === 404) return []
-    if (!resp.ok) throw new Error(`WoC history fetch failed: ${resp.status}`)
+    if (!resp.ok) throw new Error(`history fetch failed: ${resp.status}`)
     const data = await resp.json()
     if (!Array.isArray(data)) return []
     return data.map((entry) => ({
@@ -376,14 +443,20 @@ export class WalletProvider {
   }
 
   async allPages(path, what) {
+    const r = await eitherService(bothServices().map((base) => () => this.pagesFrom(base, path, what)))
+    return r === NOT_FOUND ? null : r
+  }
+
+  async pagesFrom(base, path, what) {
     const rows = []
     const tokens = new Set()
     let token = ''
     for (;;) {
-      const resp = await fetchWithRetry(`${WOC_BASE}${path}${token === '' ? '' : `?token=${encodeURIComponent(token)}`}`)
-      if (resp.status === 404 && token === '') return null
-      if (!resp.ok) throw new Error(`WoC ${what} fetch failed: ${resp.status}`)
-      const data = await resp.json()
+      const url = `${base}${path}${token === '' ? '' : `?token=${encodeURIComponent(token)}`}`
+      const resp = await ask(url)
+      if (resp.status === 404 && token === '') return NOT_FOUND
+      if (!resp.ok) throw new Error(`${what} fetch failed: ${resp.status}`)
+      const data = await jsonOf(resp, url)
       const page = Array.isArray(data?.result) ? data.result : (Array.isArray(data) ? data : [])
       rows.push(...page)
       const next = typeof data?.nextPageToken === 'string' ? data.nextPageToken : ''
@@ -399,21 +472,21 @@ export class WalletProvider {
     for (const r of (await this.allPages(`/address/${address}/confirmed/history`, 'confirmed history')) ?? []) {
       heights.set(r.tx_hash, (r.height ?? 0))
     }
-    const pending = await fetchWithRetry(`${WOC_BASE}/address/${address}/unconfirmed/history`)
+    const pending = await read(`/address/${address}/unconfirmed/history`)
     if (pending.ok) {
       for (const r of rowsOf(await pending.json())) {
         if (!heights.has(r.tx_hash)) heights.set(r.tx_hash, 0)
       }
     } else if (pending.status !== 404) {
-      throw new Error(`WoC unconfirmed history fetch failed: ${pending.status}`)
+      throw new Error(`unconfirmed history fetch failed: ${pending.status}`)
     }
     return [...heights].map(([txId, blockHeight]) => ({ txId, blockHeight }))
   }
 
   async getSpendingTx(txId, outputIndex) {
-    const resp = await fetchWithRetry(`${WOC_BASE}/tx/${txId}/${outputIndex}/spent`)
+    const resp = await read(`/tx/${txId}/${outputIndex}/spent`)
     if (resp.status === 404) return null
-    if (!resp.ok) throw new Error(`WoC spent lookup failed: ${resp.status}`)
+    if (!resp.ok) throw new Error(`spent lookup failed: ${resp.status}`)
     const d = await resp.json().catch(() => null)
     if (d == null || typeof d.txid !== 'string' || !/^[0-9a-f]{64}$/i.test(d.txid)) return null
     return { txId: d.txid.toLowerCase(), unconfirmed: d.status === 'unconfirmed' }
@@ -471,7 +544,8 @@ export class WalletProvider {
   }
 
   async getMerkleProof(txId) {
-    return (await this.merkleProofBanana(txId)) ?? (await this.merkleProofWoC(txId))
+    const r = await eitherService([() => this.merkleProofBanana(txId), () => this.merkleProofWoC(txId)])
+    return r === NOT_FOUND ? null : r
   }
 
   tscPath(nodes, index) {
@@ -485,40 +559,43 @@ export class WalletProvider {
   }
 
   async merkleProofBanana(txId) {
-    try {
-      const pResp = await fetchWithRetry(`${BANANA_WOC_BASE}/tx/${txId}/proof/tsc`)
-      if (!pResp.ok) return null
-      const raw = await pResp.json()
-      const data = Array.isArray(raw) ? raw[0] : raw
-      if (!data?.target) return null
-      const path = this.tscPath(data.nodes ?? [], data.index ?? 0)
+    const proofUrl = `${BANANA_WOC_BASE}/tx/${txId}/proof/tsc`
+    const pResp = await ask(proofUrl)
+    if (!pResp.ok) return NOT_FOUND
+    const raw = await jsonOf(pResp, proofUrl)
+    const data = Array.isArray(raw) ? raw[0] : raw
+    if (!data?.target) return NOT_FOUND
+    const path = this.tscPath(data.nodes ?? [], data.index ?? 0)
 
-      const txResp = await fetchWithRetry(`${BANANA_BASE}/tx/${txId}`)
-      if (!txResp.ok) return null
-      const blockHash = (await txResp.json())?.block_hash
-      if (!blockHash) return null
+    const txUrl = `${BANANA_BASE}/tx/${txId}`
+    const txResp = await ask(txUrl)
+    if (!txResp.ok) return NOT_FOUND
+    const blockHash = (await jsonOf(txResp, txUrl))?.block_hash
+    if (!blockHash) return NOT_FOUND
 
-      const hResp = await fetchWithRetry(`${BANANA_WOC_BASE}/block/${blockHash}/header`)
-      if (!hResp.ok) return null
-      const header = await hResp.json()
-      if (header?.merkleroot !== data.target) {
-        console.debug(`getMerkleProof(banana): merkleroot mismatch for ${txId.slice(0, 12)}…`)
-        return null
-      }
-      return { txId, blockHeight: header.height, merkleRoot: header.merkleroot, path }
-    } catch { return null }
+    const headerUrl = `${BANANA_WOC_BASE}/block/${blockHash}/header`
+    const hResp = await ask(headerUrl)
+    if (!hResp.ok) return NOT_FOUND
+    const header = await jsonOf(hResp, headerUrl)
+    if (header?.merkleroot !== data.target) {
+      console.debug(`getMerkleProof(banana): merkleroot mismatch for ${txId.slice(0, 12)}…`)
+      return NOT_FOUND
+    }
+    return { txId, blockHeight: header.height, merkleRoot: header.merkleroot, path }
   }
 
   async merkleProofWoC(txId) {
-    const resp = await fetchWithRetry(`${WOC_BASE}/tx/${txId}/proof/tsc`)
-    if (!resp.ok) { console.debug(`getMerkleProof(woc): ${resp.status} for ${txId.slice(0, 12)}…`); return null }
-    const raw = await resp.json()
+    const proofUrl = `${WOC_BASE}/tx/${txId}/proof/tsc`
+    const resp = await ask(proofUrl)
+    if (!resp.ok) { console.debug(`getMerkleProof(woc): ${resp.status} for ${txId.slice(0, 12)}…`); return NOT_FOUND }
+    const raw = await jsonOf(resp, proofUrl)
     const data = Array.isArray(raw) ? raw[0] : raw
-    if (!data?.target) return null
+    if (!data?.target) return NOT_FOUND
     const path = this.tscPath(data.nodes ?? [], data.index ?? 0)
-    const headerResp = await fetchWithRetry(`${WOC_BASE}/block/${data.target}/header`)
-    if (!headerResp.ok) return null
-    const header = await headerResp.json()
+    const headerUrl = `${WOC_BASE}/block/${data.target}/header`
+    const headerResp = await ask(headerUrl)
+    if (!headerResp.ok) return NOT_FOUND
+    const header = await jsonOf(headerResp, headerUrl)
     return { txId, blockHeight: header.height, merkleRoot: header.merkleroot, path }
   }
 }

@@ -1,6 +1,7 @@
 # src/walletProvider.js
 
-WhatsOnChain-based wallet provider for BSV mainnet.
+The wallet's network layer for BSV mainnet: BananaBlocks first for every read, and WhatsOnChain when BananaBlocks gives
+no answer or does not have it.
 
 This is the WALLET layer -- responsible for all network operations:
   - UTXO lookup (funding transactions)
@@ -123,7 +124,7 @@ export interface WalletBlockHeader extends SpvBlockHeader {
 let chainHttp = new ChainHttp()
 ```
 
-The shared transport. ★ Different hosts run in parallel; the same host queues.
+The shared transport: one queue for every request, whatever its host.
 
 ⚠ `let`, and a setter, ONLY so the suite can drive this file with a fake transport and a fake clock.
   A 429 storm, a Retry-After header and a relay that accepts then drops a transaction are not things
@@ -151,10 +152,11 @@ const delay = (ms: number): Promise<void> =>
 ## queuedFetch
 
 ```ts
-function queuedFetch(url: string, init?: RequestInit): Promise<Response>
+export function queuedFetch(url: string, init?: RequestInit, opts?: { answerWithinMs?: number }): Promise<Response>
 ```
 
-Rate-limited, no 429 retry.
+The one queue, for any request the page makes, its own server's and nft.sale's included. No request skips it
+(`test/one-queue.mjs` reads every script the page runs for one that does).
 
 ## fetchWithRetry
 
@@ -163,6 +165,25 @@ async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response
 ```
 
 Rate-limited, with automatic retry on 429. ⛔ A 429 is never reported as an error.
+
+## Two services
+
+★★ BananaBlocks answers WhatsOnChain's own reads at `/api/v1/bsv/main`, the same paths and the same shapes (measured,
+  each read the wallet makes), so every read asks BananaBlocks first and WhatsOnChain second. Not the bulk script
+  lookup: BananaBlocks does not serve it, so it stays on WhatsOnChain and falls back to the single-script read, which
+  does switch.
+
+⚠⚠ A BROWSER CANNOT READ WHATSONCHAIN'S 429. It comes without the header that lets a page see a cross-site answer,
+  so the page sees a fetch that failed ("Failed to fetch"), not a 429 it could wait out. So a failed fetch is not
+  final either: it is no answer, and the other service is asked.
+
+| `SWITCH_ROUNDS` | 4: one round of both services, then three more if neither answered, backed off 0.5, 1 and 1.5 s |
+| `NoAnswer` | a request that failed, a 429 after its retries, a server error, or an answer that cannot be used |
+| `ask` | one request through the queue; throws `NoAnswer` when there is none |
+| `jsonOf` | a body read as JSON; one that is not JSON is no answer |
+| `eitherService` | each service in turn: the first that has it answers. One saying "not found" is an answer, the other asked too in case it has it; rounds repeat only when no service answered at all, so one service down never slows a lookup |
+| `read` | a WhatsOnChain path asked of both services in turn; its 404 when neither has it |
+| `hexIsTx` | a transaction's bytes hash to its id: otherwise they are no answer, and the other service is asked |
 
 ## class WalletProvider
 
@@ -409,6 +430,9 @@ private rawInFlight = new Map<string, Promise<string>>()
 
 ── Raw Transactions ──────────────────────────────────────────
 
+BananaBlocks first, WhatsOnChain second; bytes that do not hash to the transaction's id are no answer, and the other
+service is asked (`hexIsTx`).
+
 ⚠ One fetch per txid at a time. The cache fills only when a fetch lands, and several scans ask for the
 same transaction in the same moment (a scan of holdings, a note lookup and a publisher lookup all want
 the transaction that delivered an edition). Without this, each asks the network in turn, 2 s apiece
@@ -429,7 +453,7 @@ each hex hashes to its txid; one already held is left as it is.
 async getOutputScriptHexCapped(txId: string, index: number, maxBytes = 512 * 1024): Promise<string | 'oversized' | null>
 ```
 
-Fetch ONE output's locking-script hex via WoC, STREAMING the body and bailing the moment it exceeds
+Fetch ONE output's locking-script hex (`read`: BananaBlocks first), STREAMING the body and bailing the moment it exceeds
 `maxBytes` — so the sales page can read a collection's small storefront/template outputs without pulling
 a large embedded content file (e.g. a 40 MB audio track). Returns the hex; the sentinel 'oversized' if it
 blew the cap (skipped without downloading the body); or null if the output doesn't exist (past the last
@@ -461,29 +485,9 @@ async getTxConfirmation(txId: string): Promise<{ blockHeight: number; time: numb
 
 Relay-reported confirmation of a tx: its block height + block time (unix seconds), or null if unconfirmed
  (mempool) or not found. For provenance display only — not an SPV proof (use getMerkleProof for that).
- Prefers BananaBlocks (GorillaPool — independent + non-pruning, so a more complete/reliable index than WoC,
- which now sits behind the BSVA/pruning landscape), falling back to WoC if BananaBlocks is unavailable.
-
-At `try {`:
-
-Primary: BananaBlocks native /tx/{id} → { block_height, block_time, block_hash, confirmations }. The block's hash is
-passed on too (`blockHash`, WoC's `blockhash` on the fallback), for a hatch to ask for its header.
-
-At `return h > 0 ? { blockHeight: h, time: (d?.block_time ?? 0) } : null`:
-
-known; null ⇒ mempool
-
-At `} catch {`:
-
-fall back to WoC below
-
-At `` const resp = await fetchWithRetry(`${WOC_BASE}/tx/hash/${txId}`) ``:
-
-Fallback: WoC /tx/hash/{id} → { blockheight, blocktime }.
-
-At `if (h <= 0) return null`:
-
-unconfirmed / mempool
+ BananaBlocks' native /tx/{id} (`block_height`, `block_time`, `block_hash`) first, WoC's /tx/hash/{id} (`blockheight`,
+ `blocktime`, `blockhash`) when BananaBlocks gives no answer or does not know it (`eitherService`). The block's hash
+ is passed on, for a hatch to ask for its header. A height of 0 is the mempool: null.
 
 ### WalletProvider.getChainHeight
 
@@ -501,8 +505,8 @@ async getMedianTime(): Promise<number>
 
 The network's time, as it judges a time lock: the median time of the last 11 blocks (unix seconds), about an hour
 behind the clock. A spend locked to a time is final only once this passes it, so a spend that waits is sent, and its
-lock time chosen, by this and not by the clock. Prefers BananaBlocks' WoC-compatible chain info, falling back to WoC,
-as getTxConfirmation does; both through the shared queue.
+lock time chosen, by this and not by the clock. BananaBlocks' chain info first, WoC's when BananaBlocks gives no answer or
+no median time (`eitherService`).
 
 ### WalletProvider.getBlockHeaderBytes
 
@@ -521,6 +525,8 @@ tell a real header from a made one: the walk does, later, and this check does no
 ```ts
 async getBlockHeader(height: number): Promise<WalletBlockHeader>
 ```
+
+The block at a height, BananaBlocks first (`read`).
 
 At `let blockHash`:
 
@@ -566,11 +572,14 @@ EVERY transaction touching an address, confirmed and unconfirmed.
 Every page goes through the same queue as every other request. A failed page throws rather than
 returning what was read so far: a short history looks exactly like a complete one.
 
+BananaBlocks first (`pagesFrom` for each service, `eitherService` between them). A page that gets no answer restarts
+the whole read on the other service: one service's page token is never sent to the other.
+
 Every row of a WoC list that answers in pages: `result` and a `nextPageToken`, the next page asked for with
 `?token=`. ⚠ The history and unspent lists answer at most 1,000 rows a page (measured on an unspent list: the
 second page held 1,000 more, none repeated), so reading only the first hides the rest. An empty page, no
 token, or a token already followed ends it. A failed page throws: a short list looks complete. A 404 on the
-first page means WoC has never seen the address or script: null.
+first page from both services means neither has seen the address or script: null.
 
 ### WalletProvider.getFullAddressHistory
 
@@ -600,7 +609,7 @@ edition — and the note/bonus that rode in on its tx — resolves immediately, 
 back to the confirmed-only `/unspent` if `/all` isn't available. `scriptHash` is SHA-256(scriptBytes)
 byte-reversed (Electrum/WoC convention).
 
-The transaction that spent an output, or null when the explorer knows of none. ⚠ A null is NOT proof the
+The transaction that spent an output (`read`: BananaBlocks first), or null when neither explorer knows of one. ⚠ A null is NOT proof the
 output is live; it is the absence of a record. Callers that retire a holding must act only on a named
 spender. Measured 12 Sept 2026: the explorer's address index fell hours behind while its by-script
 list was intact, and a holding was retired on one empty answer.
@@ -655,9 +664,8 @@ async getMerkleProof(txId: string): Promise<MerkleProofEntry | null>
 
 ── Merkle Proofs (feeds into proof chain construction) ───────
 
-At `return (await this.merkleProofBanana(txId)) ?? (await this.merkleProofWoC(txId))`:
-
-Prefer BananaBlocks (independent + non-pruning → a more complete proof index than WoC); fall back to WoC.
+Prefer BananaBlocks (independent + non-pruning → a more complete proof index than WoC); WoC when BananaBlocks has
+no proof or gives no answer (`eitherService`): each adapter answers with a proof, "not found", or no answer.
 The two return DIFFERENT tsc `target`s — BananaBlocks = merkle root, WoC = block hash — so each has its own
 adapter below. Both anchor merkleRoot to the block HEADER (not the proof's self-reported target).
 

@@ -207,9 +207,11 @@ ok(Object.getOwnPropertyNames(WP.WalletProvider.prototype).length >= 24,
   await p.getSourceTransaction(TX.txid)
   ok(calls.length === before, '★ …and a later caller is served from the cache')
   const bad = wired(() => resp('', 500))
-  const r1 = await rejects(bad.p.getSourceTransaction(TX.txid), 'raw TX fetch failed')
-  const r2 = await rejects(bad.p.getSourceTransaction(TX.txid), 'raw TX fetch failed')
-  ok(r1 && r2 && bad.calls.length === 2, '⛔ a failed fetch is not cached: the next caller tries the network again')
+  const r1 = await rejects(bad.p.getSourceTransaction(TX.txid), 'answered 500')
+  const first = bad.calls.length
+  const r2 = await rejects(bad.p.getSourceTransaction(TX.txid), 'answered 500')
+  ok(r1 && r2 && bad.calls.length === 2 * first && first === 2 * WP.SWITCH_ROUNDS,
+     `⛔ a failed fetch is not cached: the next caller tries the network again (${first} requests each: both services, ${WP.SWITCH_ROUNDS} rounds)`)
 }
 
 // ── ⛔ a holding is retired only on a NAMED spender ─────────────────────────────────────────────────
@@ -223,7 +225,7 @@ ok(Object.getOwnPropertyNames(WP.WalletProvider.prototype).length >= 24,
   ok(r !== null && r.txId === B && r.unconfirmed === true, '★★ a named spender comes back with its txid and confirmation state')
   ok((await spent.p.getSpendingTx(A, 0)) === null, '★★★ a 404 is null: no record, not a spend')
   const flaky = wired(() => resp('', 500))
-  ok(await rejects(flaky.p.getSpendingTx(A, 1), 'spent lookup failed'), '⛔ a server error throws rather than answering null')
+  ok(await rejects(flaky.p.getSpendingTx(A, 1), 'answered 500'), '⛔ a server error throws rather than answering null')
   const junk = wired(() => resp({ txid: 'not-a-txid' }))
   ok((await junk.p.getSpendingTx(A, 1)) === null, '★ a malformed answer is null, never a spend')
 }
@@ -404,9 +406,74 @@ ok(Object.getOwnPropertyNames(WP.WalletProvider.prototype).length >= 24,
   const { p } = wired(url => url.endsWith('?token=tA') ? resp('', 500)
     : url.includes('/unconfirmed/') ? resp({ result: [] })
     : resp({ result: [{ tx_hash: 'c6'.repeat(32), height: 1 }], nextPageToken: 'tA' }))
-  ok(await rejects(p.getFullAddressHistory(), 'confirmed history fetch failed'), '⛔ a failed page throws: a short history looks complete')
+  ok(await rejects(p.getFullAddressHistory(), 'answered 500'), '⛔ a failed page throws: a short history looks complete')
 }
 
 rmSync(tmp, { recursive: true, force: true })
+// ── ★★ two services: BananaBlocks first; when one gives no answer, the other ─────────────────────────
+//
+// ⚠ A browser cannot read WhatsOnChain's 429: it comes without the header that lets a page see it, so the
+//   page sees a fetch that failed. No answer, a 429 or a server error each pass the read to the other
+//   service; a 404 asks the other too, as one may not have indexed what the other has. With neither
+//   answering, the round is backed off and asked again.
+const banana = (u) => u.includes('bananablocks.com'), woc = (u) => u.includes('whatsonchain.com')
+const refused = () => { throw new TypeError('Failed to fetch') }
+{
+  const { p, calls } = wired(url => (/\/tx\/[0-9a-f]{64}\/hex$/.test(url) ? resp(TX.hex) : resp({}, 404)))
+  ok(await p.getRawTransaction(TX.txid) === TX.hex && calls.length === 1 && banana(calls[0][0]), '★ a read asks BananaBlocks first, and one answer is enough')
+}
+for (const [what, bananaSays] of [['refused, as a browser sees WhatsOnChain\'s 429', refused], ['rate-limited, a 429', () => resp('', 429)], ['a server error', () => resp('', 503)]]) {
+  const { p, calls } = wired(url => (banana(url) ? bananaSays() : /\/tx\/[0-9a-f]{64}\/hex$/.test(url) ? resp(TX.hex) : resp({}, 404)))
+  ok(await p.getRawTransaction(TX.txid) === TX.hex && woc(calls[calls.length - 1][0]), `★★ BananaBlocks ${what}: WhatsOnChain answers`)
+}
+{
+  const { p, calls } = wired(url => (woc(url) ? refused() : resp({ txid: B, vin: 0, status: 'confirmed' })))
+  const r = await p.getSpendingTx(A, 1)
+  ok(r?.txId === B && calls.every(([u]) => banana(u)), '★ WhatsOnChain refusing changes nothing while BananaBlocks answers')
+}
+{
+  const { p, calls } = wired(url => (banana(url) ? resp({}, 404) : /\/tx\/[0-9a-f]{64}\/hex$/.test(url) ? resp(TX.hex) : resp({}, 404)))
+  ok(await p.getRawTransaction(TX.txid) === TX.hex && calls.length === 2, "★★ BananaBlocks not having it yet: WhatsOnChain's copy is used")
+}
+{
+  const { p, calls } = wired(() => resp({}, 404))
+  ok((await p.getSpendingTx(A, 1)) === null && calls.length === 2, '★ both saying not found is not found, asked once each')
+}
+{
+  const { p, calls, slept } = wired(url => (banana(url) ? refused() : resp({}, 404)))
+  ok((await p.getSpendingTx(A, 1)) === null && calls.length === 2 && slept.filter(ms => ms >= 500).length === 0,
+     '★★ one silent and the other saying not found: not found at once, no rounds (a service down must not slow every lookup)')
+}
+{
+  const { p, calls, slept } = wired(refused)
+  ok(await rejects(p.getSpendingTx(A, 1), 'gave no answer') && calls.length === 2 * WP.SWITCH_ROUNDS &&
+     [500, 1000, 1500].every(ms => slept.includes(ms)),
+     `★★ neither answering: ${WP.SWITCH_ROUNDS} rounds of both, backed off 0.5, 1 and 1.5 s, then it says so (${calls.length} requests)`)
+}
+{
+  const { p, calls } = wired((url, i, n) => (n === 1 ? refused() : resp({ txid: B, vin: 0, status: 'confirmed' })))
+  ok((await p.getSpendingTx(A, 1))?.txId === B && woc(calls[1][0]), '★ no answer from the first: the second is asked at once, with no wait')
+}
+{
+  const other = new Tx(2, [{ txid: new Uint8Array(32).fill(7), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [{ value: 5, script: Uint8Array.of(0x51) }], 0)
+  const { p, calls } = wired(url => (banana(url) ? resp(other.hex()) : resp(TX.hex)))
+  ok(await p.getRawTransaction(TX.txid) === TX.hex && calls.length === 2, "★★ bytes that do not hash to the transaction's id are not an answer: the other service is asked")
+}
+{
+  const { p, calls } = wired(url => (banana(url) && url.endsWith('?token=t1') ? refused()
+    : url.includes('/unconfirmed/') ? resp({ result: [] })
+    : url.endsWith('?token=t1') ? resp({ result: [{ tx_hash: 'd2'.repeat(32), height: 2 }] })
+    : resp({ result: [{ tx_hash: 'd1'.repeat(32), height: 1 }], nextPageToken: 't1' })))
+  const h = await p.getFullAddressHistory()
+  const pages = calls.map(([u]) => u).filter(u => u.includes('/confirmed/history'))
+  ok(h.length === 2 && pages.length === 4 && banana(pages[0]) && banana(pages[1]) && woc(pages[2]) && woc(pages[3]),
+     "★ a page that gets no answer restarts the read on the other service: one service's page token is never sent to the other")
+}
+{
+  const { p, calls } = wired((url, i) => (i?.method === 'POST' ? resp([{ script: 'ab'.repeat(32), unspent: [], error: '' }]) : resp({ result: [] })))
+  await p.getUnspentByScriptHashes(['ab'.repeat(32)])
+  ok(calls.filter(([u, i]) => i?.method === 'POST').every(([u]) => woc(u)), "the bulk script lookup stays on WhatsOnChain: BananaBlocks does not serve it")
+}
+
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [wallet layer · the deployed file, adapted]`)
 process.exit(fail === 0 ? 0 : 1)
