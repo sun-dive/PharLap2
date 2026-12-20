@@ -806,7 +806,7 @@ A shareable collection link. The collection id goes in the PATH (/c/<txid>) so l
 async function shortShareBase(txid: string, holder: string): Promise<string | null>
 ```
 
-Shorten a share link via the server: registers {txid, holder} and your referral codes (PUBLIC only — never the
+Shorten a share link via the server, through the one queue (`queuedFetch`): registers {txid, holder} and your referral codes (PUBLIC only — never the
  voucher) and returns `${origin}/s/<code>` for the caller to append a gift voucher to as a #hash, or
  null if the server is unreachable (callers fall back to the full /c/<txid> link, which still works
  and still previews). The codes are folded into the short code, so they drop out of the visible link.
@@ -838,6 +838,8 @@ Push a collection's PUBLIC preview assets (cover + title + description) to the s
 ```ts
 async function registerOgAssets(info: CollectionInfo): Promise<void>
 ```
+
+The collection's preview picture and words, sent to the server through the one queue (`queuedFetch`).
 
 At `} catch { ogRegistered.delete(info.tx1Ref)`:
 
@@ -3872,7 +3874,8 @@ async function fetchListingCache(host: string, collectionId: string): Promise<Li
 ```
 
 Best-effort fetch of a BigRed site's cached listing (title/description/price + cover URL) for an instant
- sales-page paint. Returns null on any miss/timeout/CORS failure so the caller falls back to the chain.
+ sales-page paint, through the one queue, given 4 s to start answering once it leaves the queue. Returns null on any
+ miss/timeout/CORS failure so the caller falls back to the chain.
 
 ## openCollectionView
 
@@ -4022,7 +4025,7 @@ async function onSaveSellerNote(): Promise<void>
 async function onRefreshNote(): Promise<void>
 ```
 
-After publishing/updating a note, ask nft.sale to re-read it. refresh.php enqueues the collection id; the curator
+After publishing/updating a note, ask nft.sale to re-read it, through the one queue. refresh.php enqueues the collection id; the curator
 cron re-resolves the live note (title/desc/tags) on its next run — no server login, no full re-scan.
 
 ## showFundPrompt

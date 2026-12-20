@@ -6,7 +6,7 @@
   "license": "BUSL-1.1",
   "description": "Phar Lap 2 \u2014 the wallet, and tack, the core it is mounted on",
   "scripts": {
-    "test": "node test/browser-safe.mjs && node test/integrity.mjs && node test/onramp.mjs && node test/rfc6979.mjs && node test/ecdsa.mjs && node test/address.mjs && node test/transaction.mjs && node test/coins.mjs && node test/bip39.mjs && node runner/js/run.mjs && python3 runner/python/run.py",
+    "test": "node test/browser-safe.mjs && node test/integrity.mjs && node test/one-queue.mjs && node test/onramp.mjs && node test/rfc6979.mjs && node test/ecdsa.mjs && node test/address.mjs && node test/transaction.mjs && node test/coins.mjs && node test/bip39.mjs && node runner/js/run.mjs && python3 runner/python/run.py",
     "check:browser": "node test/browser-safe.mjs"
   },
   "dependencies": {

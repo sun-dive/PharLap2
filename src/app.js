@@ -5,7 +5,7 @@ import { Signer, wireToTxid } from '../impl/js/signer.mjs'
 import { toHex, readU32LE } from '../impl/js/bytes.mjs'
 import * as bip39 from '../impl/js/bip39.mjs'
 import { hexBytes, hexOf, utf8Of, sha256Bytes, hash160Bytes, addressFromPubHex, compressedPubKeyHex } from './bytes.js'
-import { WalletProvider } from './walletProvider.js'
+import { WalletProvider, queuedFetch } from './walletProvider.js'
 import { PharLapStore } from './pharlapStore.js'
 import { createCollection, getSafeUtxos, selectFunding, PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, SPEND_CANCELLED } from './collectionBuilder.js'
 import { readMockupBundle, mintMockupProduct } from './mockupIngest.js'
@@ -670,7 +670,7 @@ function collectionShareUrl(txid, holder, giftWif) {
 
 async function shortShareBase(txid, holder) {
   try {
-    const r = await fetch(`${APP_BASE}shorten.php`, {
+    const r = await queuedFetch(`${APP_BASE}shorten.php`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ txid, holder, ...codeParams(ownCodes()) }),
     })
@@ -704,7 +704,7 @@ async function registerOgAssets(info) {
   ogRegistered.add(info.tx1Ref)
   try {
     const cover = info.cover ? await coverToJpegDataUrl(info.cover) : null
-    await fetch(`${APP_BASE}register.php`, {
+    await queuedFetch(`${APP_BASE}register.php`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ txid: info.tx1Ref, title: info.name, description: info.description, cover: cover ?? undefined }),
     })
@@ -4387,10 +4387,7 @@ function cacheHostFrom(srcHost) {
 
 async function fetchListingCache(host, collectionId) {
   try {
-    const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), 4000)
-    const resp = await fetch(`https://${host}/listings.json`, { signal: ctl.signal, mode: 'cors' })
-    clearTimeout(timer)
+    const resp = await queuedFetch(`https://${host}/listings.json`, { mode: 'cors' }, { answerWithinMs: 4000 })
     if (!resp.ok) return null
     const data = await resp.json()
     const it = (data.listings ?? []).find(l => String(l.collectionId).toLowerCase() === collectionId.toLowerCase())
@@ -4612,7 +4609,7 @@ async function onRefreshNote() {
   btn.disabled = true
   $('cvNoteStatus').textContent = 'Asking nft.sale to refresh…'
   try {
-    const res = await fetch(`${NFTSALE_ORIGIN}/refresh.php?collection-id=${cvNoteRefreshId}`)
+    const res = await queuedFetch(`${NFTSALE_ORIGIN}/refresh.php?collection-id=${cvNoteRefreshId}`)
     const first = (await res.text()).trim().split('\n')[0]
     $('cvNoteStatus').textContent = res.ok ? `✓ ${first || 'queued'} — updates on the next curator run.` : `Refresh failed: ${first || res.status}`
   } catch (e) {
