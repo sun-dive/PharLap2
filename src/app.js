@@ -17,7 +17,8 @@ import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress }
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
-import { scanIncomingFoenxyz, spendFoenxyz, mintFoenxyz } from './foenxyzBuilder.js'
+import { scanIncomingFoenxyz, spendFoenxyz, mintFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
+import { walkFoenxyz, tokenOutputsOf } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
 import { isBmf, parseBmf, fmtLrcTime } from './bmf.js'
@@ -2829,7 +2830,7 @@ function renderTokens(skipWarm = false) {
   })
   const birds = held.filter(t => t.kind === FOENXYZ)
   renderCollections(host, held.filter(t => t.kind !== FOENXYZ), skipWarm, birds.length > 0)
-  if (birds.length > 0) { host.prepend(foenxyzSectionEl(birds)); void refreshFoenxyzClock(birds) }
+  if (birds.length > 0) { fxRecall(birds); host.prepend(foenxyzSectionEl(birds)); void refreshFoenxyzClock(birds); void refreshFoenxyzWalks(birds) }
 }
 
 const FOENXYZ = 'foenxyz'
@@ -2864,6 +2865,114 @@ async function refreshFoenxyzClock(birds) {
     try { const c = await provider.getTxConfirmation(id); if (c?.time > 0) { fxBirthTimes.set(id, c.time); changed = true } } catch { }
   }
   if (changed) renderTokens(true)
+}
+
+const FX_PROVED_KEY = 'p2:fxproved'
+const FX_WALK_AGAIN = 600000
+const FX_FOLLOW_HOPS = 1000
+const fxWalks = new Map()
+let fxWalking = false
+let fxTipsAt = 0
+const fxOutpoint = (t) => `${t.txId}:${t.outputIndex}`
+const fxProved = () => { try { return JSON.parse(localStorage.getItem(FX_PROVED_KEY) ?? '{}') } catch { return {} } }
+function fxKeepProved(at, steps) {
+  try {
+    const kept = fxProved()
+    if (steps == null) delete kept[at]; else kept[at] = steps
+    localStorage.setItem(FX_PROVED_KEY, JSON.stringify(kept))
+  } catch { }
+}
+function fxOnce(find) {
+  const found = new Map()
+  return async (key) => {
+    if (found.has(key)) return found.get(key)
+    const v = await find(key)
+    if (v != null) found.set(key, v)
+    return v
+  }
+}
+const fxWalkDeps = {
+  getTx: (id) => provider.getSourceTransaction(id),
+  getProof: fxOnce((id) => provider.getMerkleProof(id)),
+  getHeader: fxOnce((height) => provider.getBlockHeader(height)),
+  getBlockOf: fxOnce((id) => provider.getTxConfirmation(id)),
+  getHeaderBytes: (hash) => provider.getBlockHeaderBytes(hash),
+}
+function fxRecall(birds) {
+  const proved = fxProved()
+  for (const t of birds) {
+    const at = fxOutpoint(t)
+    if (!fxWalks.has(at) && proved[at] != null) fxWalks.set(at, { result: 'proved', steps: proved[at], at: Date.now() })
+  }
+}
+function fxNeedsWalk(t) {
+  if (t.kind !== FOENXYZ || fxState(t) == null) return false
+  const w = fxWalks.get(fxOutpoint(t))
+  return w == null || (w.result !== 'proved' && Date.now() - w.at > FX_WALK_AGAIN)
+}
+
+async function fxCheckTips(birds) {
+  const hashOf = new Map(birds.map(t => [fxOutpoint(t), scriptHashOf(hexBytes(t.lockHex))]))
+  let unspent
+  try { unspent = await provider.getUnspentByScriptHashes([...new Set(hashOf.values())]) } catch { return false }
+  let changed = false
+  for (const t of birds) {
+    const rows = unspent.get(hashOf.get(fxOutpoint(t)))
+    if (rows == null || rows.some(u => u.txId === t.txId && u.outputIndex === t.outputIndex)) continue
+    if (await fxFollow(t)) changed = true
+  }
+  return changed
+}
+
+async function fxFollow(t) {
+  let at = { txId: t.txId, outputIndex: t.outputIndex }
+  for (let hop = 0; hop < FX_FOLLOW_HOPS; hop++) {
+    let spender
+    try { spender = await provider.getSpendingTx(at.txId, at.outputIndex) } catch { return false }
+    if (spender == null) break
+    let tx
+    try { tx = await provider.getSourceTransaction(spender.txId) } catch { return false }
+    const v = tokenOutputsOf(tx, at.txId, at.outputIndex)[0]
+    const s = v == null ? null : parseFoenxyzScript(tx.outputs[v].script)
+    if (s == null || toHex(s.holder) !== pubKeyHex) { at = null; break }
+    at = { txId: spender.txId, outputIndex: v, lockHex: toHex(tx.outputs[v].script), tokenSats: tx.outputs[v].value }
+  }
+  if (at != null && at.txId === t.txId && at.outputIndex === t.outputIndex) return false
+  store.markSent(t.txId, t.outputIndex)
+  fxKeepProved(fxOutpoint(t), null)
+  if (at != null) store.add({ txId: at.txId, outputIndex: at.outputIndex, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: at.lockHex, tokenSats: at.tokenSats })
+  return true
+}
+
+async function refreshFoenxyzWalks(birds) {
+  if (fxWalking) return
+  fxWalking = true
+  try {
+    if (Date.now() - fxTipsAt > FX_WALK_AGAIN) {
+      fxTipsAt = Date.now()
+      if (await fxCheckTips(birds.filter(t => fxState(t) != null))) renderTokens(true)
+    }
+    for (;;) {
+      const t = store.active().find(fxNeedsWalk)
+      if (t == null) break
+      const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex }).catch(e => ({ result: 'unread', reason: (e).message }))
+      fxWalks.set(fxOutpoint(t), { ...r, at: Date.now() })
+      if (r.result === 'proved') fxKeepProved(fxOutpoint(t), r.steps)
+      renderTokens(true)
+    }
+  } finally {
+    fxWalking = false
+  }
+}
+
+function fxWalkLine(t) {
+  const w = fxWalks.get(fxOutpoint(t))
+  const steps = (n) => `${n} step${n === 1 ? '' : 's'}`
+  if (w == null) return '⏳ tracing it back to the first egg…'
+  if (w.result === 'proved') return w.steps === 0 ? '✓ proved: it is the first egg' : `✓ proved back to the first egg, ${steps(w.steps)}`
+  if (w.result === 'waiting') return `⏳ waiting for a block, ${steps(w.steps)} back to the first egg`
+  if (w.result === 'not proved') return `✗ not proved: ${escapeHtml(w.reason)}`
+  return `⏳ not traced yet: ${escapeHtml(w.reason ?? 'the network did not answer')}`
 }
 
 function fxWhen(at) {
@@ -2921,7 +3030,8 @@ function foenxyzCardEl(t) {
     const f = fxFacts(t, s)
     body.innerHTML = `<div class="token-name">${f.title}</div>` +
       f.lines.map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
-      `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>${ids}`
+      `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>` +
+      `<div class="state fx-walk">${fxWalkLine(t)}</div>${ids}`
     if (!isWatchOnly()) body.append(foenxyzActionsEl(t, s))
   }
   card.append(thumb, body)

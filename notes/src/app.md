@@ -2416,7 +2416,8 @@ function renderTokens(skipWarm = false): void
 
 My NFTs: foenxyz eggs and birds in a section of their own above the collections, which show as before
 (renderCollections). The collection code never sees a foenxyz token, so none is fetched or asked about as a
-collection.
+collection. Before the cards are drawn, proofs kept in this browser are read (fxRecall); after, the walks run behind
+(refreshFoenxyzWalks).
 
 At `const held = [...store.active()].sort((a, b) => {`:
 
@@ -2461,6 +2462,111 @@ async function refreshFoenxyzClock(birds: StoredToken[]): Promise<void>
 Reads the network's time and each egg's block through the provider (BananaBlocks first, then WoC, every call in the
 one queue), and draws My NFTs again when either is new.
 
+## fxWalks
+
+```ts
+const fxWalks: Map<string, { result: 'proved' | 'waiting' | 'not proved' | 'unread'; steps?: number;
+  waiting?: number; reason?: string; at: number }>
+```
+
+Each card's walk back to the first egg (`walkFoenxyz`), by its outpoint. The card's own script goes with it, so a
+record changed to show a state its token does not have on chain is not proved.
+
+- A proof is kept in this browser (`p2:fxproved`, outpoint to steps), so a proved token is not walked again.
+- A card that moves on, or is gone, is forgotten there.
+- A walk not proved, waiting for a block, or unread runs again after 10 minutes at most (FX_WALK_AGAIN), when My NFTs
+  is next drawn. Nothing polls.
+
+## fxWalkDeps
+
+```ts
+const fxWalkDeps: { getTx, getProof, getHeader, getBlockOf, getHeaderBytes }
+```
+
+What the walk asks, through the provider: one queue, BananaBlocks first where it answers. Transactions are cached by
+the provider. A proof, a header or a block once found is kept for the page's life (`fxOnce`), so walks that share a
+history ask for each once. Nothing missing is kept.
+
+## fxRecall
+
+```ts
+function fxRecall(birds: StoredToken[]): void
+```
+
+Proofs kept in this browser, read before the cards are drawn, so a proved card says so at once.
+
+## fxNeedsWalk
+
+```ts
+function fxNeedsWalk(t: StoredToken): boolean
+```
+
+A foenxyz record whose script this wallet reads, not proved, and never walked or walked over 10 minutes ago.
+
+## fxCheckTips
+
+```ts
+async function fxCheckTips(birds: StoredToken[]): Promise<boolean>
+```
+
+Whether each card's outpoint is still its token's tip. A token's state is in its script, so every held token's script
+is looked up by its hash, all in one call (`getUnspentByScriptHashes`). A card whose outpoint is listed is the tip;
+one not listed is followed (`fxFollow`). Returns whether any card changed.
+
+## fxFollow
+
+```ts
+async function fxFollow(t: StoredToken): Promise<boolean>
+```
+
+A card follows its token while this wallet holds it, and is gone once someone else does:
+
+| What happened to the token | The card |
+|---|---|
+| someone replicated the egg | follows the egg back, output 0; their copy, output 1, is theirs |
+| a price, an advance, a hatch or a burst sent from another device | follows it |
+| the egg transferred, or the phoenix bought | gone from the wallet |
+| the egg burned | gone from the wallet |
+
+Each step is found exactly: the spend of the card's outpoint (`getSpendingTx`), read, and where that spend puts the
+token (`tokenOutputsOf`, the first of its token outputs). The script index is not followed, as anyone can write an
+output with a token's script. An index can be behind, so a card whose outpoint is not spent stays as it is.
+
+The card's old record is marked sent, its kept proof forgotten, and the token's new place kept as a card of its own.
+That card is then walked back to the first egg like any other.
+
+## refreshFoenxyzWalks
+
+```ts
+async function refreshFoenxyzWalks(birds: StoredToken[]): Promise<void>
+```
+
+One run at a time:
+
+1. the tip check (`fxCheckTips`), at most every 10 minutes;
+2. each card that needs a walk, one at a time. The store is read again after each, so a token added meanwhile is
+   walked too.
+
+My NFTs is drawn again after each.
+
+## fxWalkLine
+
+```ts
+function fxWalkLine(t: StoredToken): string
+```
+
+The card's line, as HTML:
+
+| Walk | Line |
+|---|---|
+| not yet | ⏳ tracing it back to the first egg… |
+| proved | ✓ proved back to the first egg, N steps |
+| waiting | ⏳ waiting for a block, N steps back to the first egg |
+| not proved | ✗ not proved: and why |
+| unread | ⏳ not traced yet: and what the network said |
+
+It neither refuses nor hides a card.
+
 ## fxWhen
 
 ```ts
@@ -2496,8 +2602,8 @@ advance (21 hours after the last, to stage 21) and its burst (21 days after its 
 function foenxyzCardEl(t: StoredToken): HTMLElement
 ```
 
-A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), its
-outpoint. A record whose script is not a beta 5 token says so, and nothing else.
+A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), its walk
+(`fxWalkLine`), its outpoint. A record whose script is not a beta 5 token says so, and nothing else.
 
 ## foenxyzActionsEl
 

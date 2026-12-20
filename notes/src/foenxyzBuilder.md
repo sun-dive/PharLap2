@@ -181,7 +181,7 @@ The first egg: `state` written whole at output 0, holding `satoshis` (1 unless g
 ## scriptHashOf
 
 ```ts
-const scriptHashOf = (lockBytes: Uint8Array): string =>
+export const scriptHashOf = (lockBytes: Uint8Array): string =>
 ```
 
 A script's hash as WhatsOnChain indexes it: SHA-256, its bytes reversed, in hex.

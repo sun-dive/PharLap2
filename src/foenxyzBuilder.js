@@ -232,7 +232,7 @@ export async function buildFoenxyzMintTx(opts) {
   return { tx, txId: tx.txid(), tokenVouts: [0], changeVout: changeSats > 0 ? changeVout : null }
 }
 
-const scriptHashOf = (lockBytes) => toHex(reversed(sha256(Uint8Array.from(lockBytes))))
+export const scriptHashOf = (lockBytes) => toHex(reversed(sha256(Uint8Array.from(lockBytes))))
 
 export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds = []) {
   const mine = pubKeyHex.toLowerCase()

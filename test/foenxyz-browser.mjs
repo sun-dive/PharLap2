@@ -12,7 +12,8 @@
  * localhost, the page asks its own /woc/ and /banana/ paths, which this test's server answers as the local proxy does.
  * Its buttons send each spend through the wallet's own coins, confirm and broadcast, and jetmora's SV interpreter (found
  * beside this repository) judges every transaction the page broadcast, whole. The wallet's key never leaves the page: a
- * token given to it is built here by another key.
+ * token given to it is built here by another key. Each card's walk back to the first egg runs on the chain as it was
+ * recorded once (test/foenxyz-walk-vectors.json, local; without it that part is skipped, and says so).
  *
  *   node test/foenxyz-browser.mjs [--shots <folder>]        (CHROMIUM=/path/to/chromium to choose the browser)
  */
@@ -54,6 +55,9 @@ let walletAddress = ''
 let coins = []                                                   // the wallet's coins, as WhatsOnChain lists them
 const broadcasts = []                                            // every transaction the page broadcast, once each
 const headers = new Map()                                        // block hash → its header, as both services give it
+const heights = new Map()                                        // block height → its hash and Merkle root
+const proofs = new Map()                                         // txid → its Merkle proof, in the TSC form both services give
+const spentBy = new Map()                                        // txid:vout → the txid that spent it
 let bananaDown = false
 let loads = 0
 const requests = []
@@ -72,6 +76,7 @@ function answer(url, method, body = '') {
     if (bananaDown) return null
     if (u.pathname === '/api/v1/tx/broadcast' && method === 'POST') return sent(JSON.parse(body).rawtx)
     if (u.pathname === '/api/v1/bsv/main/chain/info') return json({ blocks: 980000, mediantime: MTP })
+    if ((m = /^\/api\/v1\/bsv\/main\/tx\/([0-9a-f]{64})\/proof\/tsc$/.exec(u.pathname))) return proofs.has(m[1]) ? json([proofs.get(m[1])]) : { status: 404, body: '' }
     if ((m = /^\/api\/v1\/bsv\/main\/block\/([0-9a-f]{64})\/header$/.exec(u.pathname)) && headers.has(m[1])) return json(headers.get(m[1]))
     if ((m = /^\/api\/v1\/tx\/([0-9a-f]{64})$/.exec(u.pathname)) && blocks.has(m[1])) {
       const b = blocks.get(m[1])
@@ -86,6 +91,9 @@ function answer(url, method, body = '') {
   if (p === '/tx/raw' && method === 'POST') return sent(JSON.parse(body).txhex)
   if ((m = /^\/block\/([0-9a-f]{64})\/header$/.exec(p)) && headers.has(m[1])) return json(headers.get(m[1]))
   if ((m = /^\/tx\/hash\/([0-9a-f]{64})$/.exec(p))) return blocks.has(m[1]) ? json({ txid: m[1], ...blocks.get(m[1]) }) : { status: 404, body: '' }
+  if ((m = /^\/tx\/([0-9a-f]{64})\/proof\/tsc$/.exec(p))) return proofs.has(m[1]) ? json([proofs.get(m[1])]) : { status: 404, body: '' }
+  if ((m = /^\/tx\/([0-9a-f]{64})\/(\d+)\/spent$/.exec(p))) return spentBy.has(`${m[1]}:${m[2]}`) ? json({ txid: spentBy.get(`${m[1]}:${m[2]}`), vin: 0, status: 'confirmed' }) : { status: 404, body: '' }
+  if ((m = /^\/block\/height\/(\d+)$/.exec(p)) && heights.has(Number(m[1]))) return json(heights.get(Number(m[1])))
   if ((m = /^\/address\/(\w+)\/unspent\/all$/.exec(p)) && m[1] === walletAddress) return json({ result: coins })
   if ((m = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(p))) return raw.has(m[1]) ? { status: 200, body: raw.get(m[1]), type: 'text/plain' } : { status: 404, body: '' }
   if ((m = /^\/address\/(\w+)\/confirmed\/history$/.exec(p))) return json({ result: m[1] === walletAddress ? history : [] })
@@ -223,7 +231,8 @@ try {
   await go(BASE); await walletShown()
   await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
   ok(await until("document.querySelectorAll('#tokens .fx-section .fx-token').length === 7"), 'seven foenxyz tokens held, seven cards')
-  ok(await until("[...document.querySelectorAll('#tokens .fx-token .state')].some(s => s.textContent === 'ready to hatch')"), "the network's time and the eggs' blocks read")
+  ok(await until("(() => { const s = [...document.querySelectorAll('#tokens .fx-token .state')].map(x => x.textContent); return s.includes('ready to hatch') && s.some(t => /^hatches in about /.test(t)) })()"),
+     "the network's time and the eggs' blocks read")
 
   console.log('1 · each token, as its card shows it')
   const c = await cards()
@@ -499,6 +508,107 @@ try {
     ]
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
     ok(cases.every(x => x.amount > 0) && v.every(x => x.ok), `★★★ the mint and the replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  console.log('10 · each card traced back to the first egg, through the wallet')
+  let V = null
+  try { V = JSON.parse(readFileSync(join(ROOT, 'test', 'foenxyz-walk-vectors.json'), 'utf8')) } catch { V = null }
+  if (V == null) console.log('⚪  NOT WALKED  [the cards\' walk: test/foenxyz-walk-vectors.json is not here (node tools/gen-foenxyz-walk-vectors.mjs <txid:vout> …)]')
+  else {
+    const txOf = (txId) => Tx.parse(V.seen.tx[txId])
+    const [hatchedOne, secondEgg] = V.walks.map(w => w.outpoint)
+    const UNMINED = secondEgg.split(':')[0]
+    for (const [txId, hex] of Object.entries(V.seen.tx)) raw.set(txId, hex)
+    for (const [h, x] of Object.entries(V.seen.header)) {
+      heights.set(Number(h), { hash: x.hash, height: Number(h), merkleroot: x.merkleRoot })
+      if (!headers.has(x.hash)) headers.set(x.hash, { hash: x.hash, height: Number(h), merkleroot: x.merkleRoot })
+    }
+    for (const [txId, pr] of Object.entries(V.seen.proof)) {
+      if (pr == null || txId === UNMINED) continue
+      proofs.set(txId, { index: pr.path.reduce((n, s, i) => n + (s.position === 'L' ? 2 ** i : 0), 0), txOrId: txId, target: pr.merkleRoot, nodes: pr.path.map(s => s.hash) })
+      blocks.set(txId, { blockheight: pr.blockHeight, blocktime: MTP - 86400, blockhash: V.seen.header[pr.blockHeight].hash })
+    }
+    for (const [txId, b] of Object.entries(V.seen.blockOf)) if (b != null) blocks.set(txId, { blockheight: b.blockHeight, blocktime: b.time, blockhash: b.blockHash })
+    const real = (outpoint) => {
+      const [txId, k] = outpoint.split(':')
+      return { txId, outputIndex: Number(k), collectionId: 'foenxyz', stateData: '', status: 'active', addedAt: addedAt(), kind: 'foenxyz', lockHex: toHex(txOf(txId).outputs[Number(k)].script), tokenSats: 1 }
+    }
+    const hashOfScript = (lockHex) => Buffer.from(createHash('sha256').update(Buffer.from(lockHex, 'hex')).digest()).reverse().toString('hex')
+    const phoenix = real(hatchedOne), newEgg = real(secondEgg)
+    const replicated = txOf(UNMINED).inputs[0]
+    const moved = real(`${toHex(Uint8Array.from(replicated.txid).reverse())}:${replicated.vout}`)
+    const replicaId = Object.keys(V.seen.tx).find((txId) => { const t = txOf(txId); return t.outputs.length === 5 && t.outputs[1].script.length === 1042 })
+    const planted = txOf(replicaId); planted.outputs[2] = { value: 1, script: planted.outputs[1].script }
+    const forged = { ...real(`${replicaId}:1`), txId: planted.txid(), outputIndex: 2 }
+    raw.set(forged.txId, planted.hex())
+    for (const t of [phoenix, newEgg]) unspent.set(hashOfScript(t.lockHex), [{ tx_hash: t.txId, tx_pos: t.outputIndex, value: 1, height: 980602 }])
+    unspent.set(hashOfScript(moved.lockHex), [{ tx_hash: UNMINED, tx_pos: 0, value: 1, height: 0 }])
+    spentBy.set(`${moved.txId}:${moved.outputIndex}`, UNMINED)
+    const unreadable = record('not a foenxyz script, walked', Uint8Array.from([0x76, 0xa9, 0x14, ...new Uint8Array(20), 0x88, 0xac]))
+    const given = txOf(moved.txId).inputs[0], givenId = toHex(Uint8Array.from(given.txid).reverse())
+    const rarer = Uint8Array.from(txOf(givenId).outputs[given.vout].script); rarer[133] ^= 1
+    const tampered = { ...real(`${givenId}:${given.vout}`), lockHex: toHex(rarer) }
+    const someoneElse = Signer.fromPrivateKey(new Uint8Array(32).fill(25))
+    const theirCoin = (label) => [{ utxo: { txId: sha(label), outputIndex: 0, satoshis: 100000, script: '' } }]
+    const tokenOf = (t) => ({ txId: t.txId, outputIndex: t.outputIndex, satoshis: 1, lockBytes: Uint8Array.from(Buffer.from(t.lockHex, 'hex')) })
+    const myEgg = record('an egg of this wallet, replicated by someone else', F.foenxyzScript(egg({ born: Buffer.from(sha('its birth'), 'hex'), fee: 3, reward: 2 }, walletKey)))
+    const replicatedByThem = await B.buildFoenxyzSpendTx({ spend: 'replicate', token: tokenOf(myEgg), key: someoneElse, funding: theirCoin('their coin, to replicate'), newHolderPubKey: someoneElse.publicKey() })
+    const myBird = record('a phoenix of this wallet, bought', F.foenxyzScript(bird({ price: 5000 }, walletKey)))
+    const bought = await B.buildFoenxyzSpendTx({ spend: 'buy', token: tokenOf(myBird), key: someoneElse, funding: theirCoin('their coin, to buy'), newHolderPubKey: someoneElse.publicKey() })
+    const myGift = record('an egg of this wallet, given from another device', F.foenxyzScript(egg({ born: Buffer.from(sha('its own birth'), 'hex') }, walletKey)))
+    const gaveAway = await B.buildFoenxyzSpendTx({ spend: 'transfer', token: tokenOf(myGift), key: someoneElse, funding: theirCoin('the coin it was given with'), newHolderPubKey: someoneElse.publicKey() })
+    for (const [t, r] of [[myEgg, replicatedByThem], [myBird, bought], [myGift, gaveAway]]) { raw.set(r.txId, r.tx.hex()); spentBy.set(`${t.txId}:0`, r.txId) }
+    unspent.set(hashOfScript(myEgg.lockHex), [{ tx_hash: replicatedByThem.txId, tx_pos: 0, value: 1, height: 0 }])
+    await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([unreadable, phoenix, newEgg, moved, forged, tampered, myEgg, myBird, myGift]))}), localStorage.removeItem('p2:fxproved'), 1`)
+    const from = requests.length
+    await go(BASE); await walletShown()
+    await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+    const lineOf = (t) => ev(`${cardOf(t.txId, t.outputIndex)}?.querySelector('.fx-walk')?.textContent ?? ''`)
+    const settled = "(() => { const l = [...document.querySelectorAll('#tokens .fx-walk')]; return l.length === 5 && l.every(x => !/tracing/.test(x.textContent)) })()"
+    ok(await until(settled, 120000), `every card's walk finished (${JSON.stringify(await ev("[...document.querySelectorAll('#tokens .fx-walk')].map(x => x.textContent)"))})`)
+    const said = { phoenix: await lineOf(phoenix), newEgg: await lineOf(newEgg), forged: await lineOf(forged), tampered: await lineOf(tampered) }
+    ok(said.phoenix === '✓ proved back to the first egg, 10 steps', `★★★ the hatched phoenix: ${said.phoenix}`)
+    ok(said.newEgg === '⏳ waiting for a block, 11 steps back to the first egg', `★ the second wallet's egg, its replication not yet in a block: ${said.newEgg}`)
+    const kept10 = await ev("JSON.parse(localStorage.getItem('p2:tokens'))")
+    const statusOf = (txId, i) => kept10.find(t => t.txId === txId && t.outputIndex === i)?.status ?? 'not kept'
+    const shown = (txId, i) => ev(`${cardOf(txId, i)} != null`)
+    ok(await shown(replicatedByThem.txId, 0) && !(await shown(myEgg.txId, 0)) && !(await shown(replicatedByThem.txId, 1)) &&
+       statusOf(myEgg.txId, 0) === 'sent' && statusOf(replicatedByThem.txId, 0) === 'active' && statusOf(replicatedByThem.txId, 1) === 'not kept' &&
+       kept10.find(t => t.txId === replicatedByThem.txId)?.lockHex === toHex(replicatedByThem.tx.outputs[0].script),
+       '★★★ your egg, replicated by someone else: its card follows it to the egg back, output 0, and never to their copy')
+    ok(!(await shown(myBird.txId, 0)) && !(await shown(bought.txId, 0)) && statusOf(myBird.txId, 0) === 'sent' && statusOf(bought.txId, 0) === 'not kept',
+       '★★ your phoenix, bought: gone from the wallet')
+    ok(!(await shown(myGift.txId, 0)) && !(await shown(gaveAway.txId, 0)) && statusOf(myGift.txId, 0) === 'sent' && statusOf(gaveAway.txId, 0) === 'not kept',
+       '★★ your egg, given from another device: gone from the wallet')
+    ok(!(await shown(moved.txId, moved.outputIndex)) && !(await shown(UNMINED, 0)) && statusOf(moved.txId, moved.outputIndex) === 'sent',
+       "an egg its holder replicatedByThem from another wallet, held by that wallet's key: gone, nothing followed")
+    ok(/^✗ not proved: output 2 of [0-9a-f]{10}… is not where a replication puts a token$/.test(said.forged), `★★ a token's script planted in a spender's output: ${said.forged}`)
+    ok(/^✗ not proved: output \d+ of [0-9a-f]{10}… is not this token: its script differs$/.test(said.tampered), `★★★ a card whose record was changed to a rarer trait than its token's on chain: ${said.tampered}`)
+    const here = requests.slice(from).filter(q => q.method !== 'OPTIONS')
+    const first = (re) => here.findIndex(q => re.test(new URL(q.url).pathname))
+    ok(first(/\/scripts?\/.*unspent/) >= 0 && first(/\/scripts?\/.*unspent/) < first(/\/proof\/tsc$/),
+       'the tip check first: the held tokens looked up by their scripts before any proof is asked')
+    const proofAsked = (host, txId) => here.filter(q => q.host === host && new URL(q.url).pathname.endsWith(`/tx/${txId}/proof/tsc`)).length
+    const minedIds = Object.keys(V.seen.proof).filter(txId => txId !== UNMINED)
+    ok(minedIds.every(txId => proofAsked(BANANA, txId) === 1 && proofAsked(WOC, txId) === 0) && proofAsked(BANANA, UNMINED) === 1 && proofAsked(WOC, UNMINED) === 1,
+       `★ each of the ${minedIds.length} proofs asked of BananaBlocks first, once across both walks; WhatsOnChain only for the one not yet in a block`)
+    const spentAsked = new Set(here.filter(q => /\/spent$/.test(q.url)).map(q => { const s = new URL(q.url).pathname.split('/'); return `${s[s.length - 3]}:${s[s.length - 2]}` }))
+    const looked = [moved, forged, tampered, myEgg, myBird, myGift].map(t => `${t.txId}:${t.outputIndex}`).concat(`${replicatedByThem.txId}:0`)
+    ok(spentAsked.size === looked.length && looked.every(o => spentAsked.has(o)),
+       `its exact spent lookup only for the cards its scripts did not list (${spentAsked.size}), and the egg back once followed, to find it unspent`)
+    ok(!here.some(q => q.url.includes(unreadable.txId)), 'a record whose script is not a token, first in the store: no line, nothing asked')
+    const wp = pacedIn(requests.slice(from))
+    ok(wp.n >= 40 && wp.least >= 250, `★ the walks' ${wp.n} calls through the one queue, each at least ${wp.least} ms after the one before`)
+    ok((await ev("JSON.parse(localStorage.getItem('p2:fxproved') ?? '{}')"))[hatchedOne] === 10, 'the proved phoenix remembered, 10 steps')
+    await shot('foenxyz-walk.png')
+    const again = requests.length
+    await go(BASE); await walletShown()
+    await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+    ok(await until(`${cardOf(phoenix.txId, 0)}?.querySelector('.fx-walk')?.textContent === '✓ proved back to the first egg, 10 steps'`, 3000), 'opened again: the phoenix proved at once')
+    ok(await until(settled, 120000), 'opened again: every walk finished')
+    const second = requests.slice(again)
+    ok(!second.some(q => q.url.includes(`/tx/${phoenix.txId}/`)) && second.some(q => q.url.includes(`/tx/${UNMINED}/proof/tsc`)),
+       `★ its walk not run again (nothing asked about its transaction), while the egg still waiting is walked again (${second.length} calls)`)
   }
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)
