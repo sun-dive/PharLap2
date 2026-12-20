@@ -141,17 +141,34 @@ const SPEND_BYTES = 4000
 The most a spend is expected to take, a replication with one coin being about 3,700 bytes: the fee the coins are
 picked to cover before the spend is built and its real fee set.
 
+## sendFromWallet
+
+```ts
+async function sendFromWallet(provider, params, pays: number, build, spent = []): Promise<{ tx, txId, tokenVouts, changeVout }>
+```
+
+A transaction sent from the wallet, as `replicateEdition` sends a BRC-226 replication: its coins picked from
+`getSafeUtxos` (never a 1-sat coin) to cover `pays`, the fee for `SPEND_BYTES` and 1,000 sats to spare; the
+transaction built from them (`build`); `confirmSpend` asked with what leaves the wallet, and nothing sent if it says no
+(`SPEND_CANCELLED`); then broadcast, and what it spent (`spent`, and the coins) recorded, its change as the wallet's
+next coin (`registerPendingTx`).
+
 ## spendFoenxyz
 
 ```ts
 export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, tokenVouts, changeVout }>
 ```
 
-A spend sent, as `replicateEdition` sends a BRC-226 replication: the wallet's coins picked from `getSafeUtxos` (never
-a 1-sat coin) to cover what the spend pays out (a replica's fee, reward and bond; a buy's price; a transfer's 1-sat
-notice), the fee for `SPEND_BYTES`, and 1,000 sats to spare; the spend built (`buildFoenxyzSpendTx`); `confirmSpend`
-asked with what leaves the wallet, and nothing sent if it says no (`SPEND_CANCELLED`); then broadcast, and the token
-and the coins recorded as spent, the change as the wallet's next coin (`registerPendingTx`).
+A spend sent from the wallet (`sendFromWallet`), paying out what it pays: a replica's fee, reward and bond, a buy's
+price, a transfer's 1-sat notice; the token it spends recorded as spent.
+
+## mintFoenxyz
+
+```ts
+export async function mintFoenxyz(provider, key, params): Promise<{ tx, txId, tokenVouts, changeVout }>
+```
+
+A first token sent from the wallet (`sendFromWallet`), its bond paid out: `buildFoenxyzMintTx`'s transaction.
 
 ## buildFoenxyzMintTx
 

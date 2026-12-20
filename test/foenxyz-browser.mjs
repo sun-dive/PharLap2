@@ -447,6 +447,57 @@ try {
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
     ok(sentTxs.length === 7 && v.every(x => x.ok), `★★★ all ${sentTxs.length} transactions the page broadcast, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted${v.some(x => !x.ok) ? ` (${v.map((x, k) => x.ok ? '' : `${k}: ${x.error}`).filter(Boolean).join('; ')})` : ''}`)
   }
+
+  console.log('9 · ⚙ Advanced, foenxyz test: a first phoenix minted, an egg replicated by its outpoint')
+  const valueOf = (key) => {
+    if (key === `${COIN.tx_hash}:0`) return COIN.value
+    for (const b of broadcasts) { const t = Tx.parse(b.hex); const [id, k] = key.split(':'); if (t.txid() === id) return t.outputs[Number(k)]?.value }
+    return undefined
+  }
+  const outpointOf = (x) => `${toHex(Uint8Array.from(x.txid).reverse())}:${x.vout}`
+  async function viaPanel(button, answers, outpoint = null) {
+    replies = [...answers]
+    const before = broadcasts.length, was = await statusNow()
+    await ev(`(() => { document.querySelector('.tab[data-tab="wallet"]').click(); ${outpoint == null ? '' : `document.getElementById('fxEggOutpoint').value = ${JSON.stringify(outpoint)};`} document.getElementById('${button}').click(); return 1 })()`)
+    await until(`(() => { const t = document.getElementById('status').textContent; return t !== ${JSON.stringify(was)} && /^(✅|Cancelled|The .* failed|Enter|That|Its transaction)/.test(t) })()`, 30000)
+    const status = await statusNow()
+    if (broadcasts.length === before) return { status }
+    const hex = broadcasts[broadcasts.length - 1].hex, tx = Tx.parse(hex)
+    return { status, hex, tx, id: tx.txid() }
+  }
+  const minted = await viaPanel('btnFxMint', [{ accept: true }])
+  const m0 = minted.tx && F.parseFoenxyzScript(minted.tx.outputs[0].script)
+  ok(m0?.phase === 2 && toHex(m0.owner) === toHex(walletKey) && toHex(m0.holder) === toHex(walletKey) && m0.traits.every(v => v === 63) && m0.generation === 1 &&
+     m0.hatched === MTP - 1 - 1814400 && m0.advanced === m0.hatched && m0.price === 0 && m0.stage === 0 && minted.tx.outputs[0].value === 1 && /^✅ Minted a first phoenix/.test(minted.status),
+     `★ Mint: a plain phoenix of generation 1 for this wallet, a 1-sat bond, its hatch 21 days back by the network's clock (${minted.status})`)
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  ok(await until(`${cardOf(minted.id)} != null`) && await buttonsOf(minted.id) === 'transfer price advance burst', 'it shows in My NFTs, ready to burst at once')
+
+  const nonsense = await viaPanel('btnFxReplicate', [], 'not an outpoint')
+  ok(/^Enter the egg's outpoint/.test(nonsense.status) && nonsense.tx == null, `nonsense refused: ${nonsense.status}`)
+  const notEgg = await viaPanel('btnFxReplicate', [], `${minted.id}:0`)
+  ok(notEgg.status === 'That is a phoenix: only an egg can be replicated.' && notEgg.tx == null, `a phoenix's outpoint refused: ${notEgg.status}`)
+
+  const someone = Signer.fromPrivateKey(new Uint8Array(32).fill(24))
+  const theirs = await B.buildFoenxyzMintTx({ key: someone, funding: [{ utxo: { txId: sha("someone's coin"), outputIndex: 0, satoshis: 100000, script: '' } }],
+    state: egg({ fee: 2, reward: 1, laid: MTP - 86400 }, someone.publicKey()) })
+  raw.set(theirs.txId, theirs.tx.hex())
+  const copied = await viaPanel('btnFxReplicate', [{ accept: true }], `${theirs.txId}:0`)
+  const c1 = copied.tx && F.parseFoenxyzScript(copied.tx.outputs[1].script)
+  const payTo = (pub) => '76a914' + createHash('ripemd160').update(createHash('sha256').update(pub).digest()).digest('hex') + '88ac'
+  ok(c1 != null && toHex(c1.holder) === toHex(walletKey) && toHex(c1.owner) === toHex(owner) &&
+     copied.tx.outputs[2].value === 2 && toHex(copied.tx.outputs[2].script) === payTo(owner) && copied.tx.outputs[3].value === 1 && toHex(copied.tx.outputs[3].script) === payTo(someone.publicKey()) &&
+     await isHeld(copied.id, 1) && !(await isHeld(copied.id, 0)) && /^✅ Replicated/.test(copied.status),
+     `★ Replicate by outpoint: someone's egg read from its transaction; the new egg this wallet's, theirs left with them, the fee to its owner and the reward to them (${copied.status})`)
+  if (canJudge) {
+    const cases = [
+      ...minted.tx.inputs.map((x, k) => ({ tx: minted.hex, input: k, lock: walletLock, amount: valueOf(outpointOf(x)), unlock: toHex(x.script) })),
+      { tx: copied.hex, input: 0, lock: toHex(theirs.tx.outputs[0].script), amount: 1, unlock: toHex(copied.tx.inputs[0].script) },
+      ...copied.tx.inputs.slice(1).map((x, k) => ({ tx: copied.hex, input: 1 + k, lock: walletLock, amount: valueOf(outpointOf(x)), unlock: toHex(x.script) })),
+    ]
+    const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+    ok(cases.every(x => x.amount > 0) && v.every(x => x.ok), `★★★ the mint and the replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)
 }

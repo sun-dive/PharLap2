@@ -185,24 +185,31 @@ export async function buildFoenxyzSpendTx(opts) {
   }
 }
 
-export async function spendFoenxyz(provider, key, params) {
+async function sendFromWallet(provider, params, pays, build, spent = []) {
   const feePerKb = params.feePerKb ?? DEFAULT_FEE_PER_KB
+  const selected = selectFunding(await getSafeUtxos(provider), pays + Math.ceil((SPEND_BYTES * feePerKb) / 1000) + 1000)
+  const r = await build(selected.map((utxo) => ({ utxo })), feePerKb)
+  const change = r.changeVout != null ? r.tx.outputs[r.changeVout].value : 0
+  if (params.confirmSpend != null && !(await params.confirmSpend(spentSats(selected, change)))) throw new Error(SPEND_CANCELLED)
+  await provider.broadcast(r.tx.hex())
+  provider.registerPendingTx(r.txId, [...spent, ...selected.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
+    r.changeVout != null ? { outputIndex: r.changeVout, satoshis: change } : undefined)
+  return r
+}
+
+export async function spendFoenxyz(provider, key, params) {
   const s = parseFoenxyzScript(Uint8Array.from(params.token.lockBytes))
   if (s == null) throw new Error('foenxyz: not a beta 5 token')
   const pays = params.spend === 'replicate' ? params.token.satoshis + (s.fee ?? 0) + (s.reward ?? 0)
     : params.spend === 'buy' ? (s.price ?? 0)
     : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS : 0
-  const selected = selectFunding(await getSafeUtxos(provider), pays + Math.ceil((SPEND_BYTES * feePerKb) / 1000) + 1000)
-  const funding = selected.map((utxo) => ({ utxo }))
+  return sendFromWallet(provider, params, pays, (funding, feePerKb) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb }),
+    [{ txId: params.token.txId, outputIndex: params.token.outputIndex }])
+}
 
-  const r = await buildFoenxyzSpendTx({ ...params, key, funding, feePerKb })
-  const change = r.changeVout != null ? r.tx.outputs[r.changeVout].value : 0
-  if (params.confirmSpend != null && !(await params.confirmSpend(spentSats(selected, change)))) throw new Error(SPEND_CANCELLED)
-  await provider.broadcast(r.tx.hex())
-  provider.registerPendingTx(r.txId,
-    [{ txId: params.token.txId, outputIndex: params.token.outputIndex }, ...selected.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
-    r.changeVout != null ? { outputIndex: r.changeVout, satoshis: change } : undefined)
-  return r
+export async function mintFoenxyz(provider, key, params) {
+  return sendFromWallet(provider, params, params.satoshis ?? PHARLAP_OUTPUT_SATS,
+    (funding, feePerKb) => buildFoenxyzMintTx({ ...params, key, funding, feePerKb }))
 }
 
 export async function buildFoenxyzMintTx(opts) {

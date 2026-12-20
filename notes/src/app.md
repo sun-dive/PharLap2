@@ -2531,6 +2531,27 @@ second, the time a spend can state and be final at once (his choice, 20 Dec: the
 header of its egg's block (`getBlockHeaderBytes`). Once sent, the token spent is marked sent and each token the spend
 made for this wallet is kept.
 
+## onFoenxyzMint
+
+```ts
+async function onFoenxyzMint(): Promise<void>
+```
+
+⚙ Advanced, 🔥 foenxyz test: a first phoenix for testing on mainnet, as the build plan's life starts ("A first phoenix →
+it bursts → a second wallet replicates the egg → the holder hatches"). Plain (every trait 63), generation 1, this
+wallet its owner and holder, a 1-sat bond; its hatch and last advance dated 21 days back by the network's clock (less a
+second), so it can burst at once.
+
+## onFoenxyzReplicateOutpoint
+
+```ts
+async function onFoenxyzReplicateOutpoint(): Promise<void>
+```
+
+⚙ Advanced, 🔥 foenxyz test: an egg anyone holds, replicated by its outpoint (txid:output), for a second wallet to find
+the egg it is given. Its transaction is read, the output must be a foenxyz egg, and the replica is sent as a card's
+Replicate sends it (`onFoenxyzSpend`): the new egg is this wallet's, the egg back stays with its holder.
+
 ## foenxyzTileEl
 
 ```ts

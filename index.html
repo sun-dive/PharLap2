@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-RsdcFbjDzTskIL2lJLtoouULkmxJngKVTswRtXDux78='">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-uCcfs7gd6Qmy/H82cGRswDYVc3x5rQ/9XbsOmprTcvk='">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/svg+xml" href="./brand/bitcoin-sv.svg" />
   <meta name="theme-color" content="#eab300" />
@@ -734,6 +734,20 @@
           <button id="btnCsBroadcast" class="secondary" disabled>Broadcast →</button>
         </div>
       </details>
+
+      <details id="advFoenxyz" class="adv-airgap" style="margin-top:12px" data-needs-key>
+        <summary>🔥 foenxyz test</summary>
+        <p class="muted" style="font-size:12px;margin:8px 0 12px">
+          For testing foenxyz on mainnet with tiny values. A first phoenix is minted plain, its hatch dated 21 days back so
+          it can burst at once. An egg anyone holds is replicated by its outpoint. Both show in My NFTs.
+        </p>
+        <div class="row"><button id="btnFxMint" class="secondary">Mint a first phoenix</button></div>
+        <label style="margin-top:10px">An egg to replicate (txid:output)</label>
+        <div class="grid2">
+          <input id="fxEggOutpoint" placeholder="txid:0" autocomplete="off" spellcheck="false" />
+          <button id="btnFxReplicate" class="secondary">Replicate</button>
+        </div>
+      </details>
       </details>
     </div>
     </section>
@@ -1232,7 +1246,7 @@
       "./impl/js/transaction.mjs": "sha384-7AitUFjvfbaiN3fdHseeTX7nq5KUGJJsKfm6o0gGqjm783iiK89CJKyTczurT3s/",
       "./src/airgap.js": "sha384-rjX8vMqkjaQiirVTvZvaF0tRWEIAIAVXmQPi7/3XlVpAicTRO0ViTaUSyEyPbAPd",
       "./src/album.js": "sha384-wb8BZqlKk6u5r+6aDx/wqmtof2+ywU7J8QRTqrye9vXhdyNs95EsTnz9cg9EyOSb",
-      "./src/app.js": "sha384-8ni3JKSXLBeWWux3nDPHlSxm6+u4mgVDLgoziisv8bCMc5mAw6fnjdMne0SFgpLS",
+      "./src/app.js": "sha384-17VM775A6WHlKZwSaiH411sBUNO58uq9XZDD8yn5PiepWQKNtaQwG2dITtydokb0",
       "./src/bmc.js": "sha384-CbLkBbchKsTujiuqwFcUt3lxFrU5WSbMhftFOzWPEfGVQ/X4xrVT0Bt2lWzVGmrl",
       "./src/bmf.js": "sha384-dYWykwlVSpNv53oyF9Au8P3skweMlAB0mkvDYrLediH7M1M4FKH6gCjSb3peTVDP",
       "./src/broadcast.js": "sha384-3RlR74JDaz1lD151SYF7TShzL++P6ZEvf3hSl7VBlrELyRSxy7ngjJoUDOd+9JSK",
@@ -1247,7 +1261,7 @@
       "./src/editionBuilder.js": "sha384-jvv1PsXzVExPATHoKXZV/c/GR+1wEV2zxvaw7K/6uS1wCCQ6ueiYD0WfQfEhulN/",
       "./src/flacMeta.js": "sha384-eZC48hVfeXBt8jI39Kcgl5b5W50bzD0y2FDiMLd12x02HG8yQ2KFeIQhw+XD6dsO",
       "./src/foenxyz.js": "sha384-iSeRfsDw1vMomhogFEE/OhuZdPMWAB+PFA7kmfp+Z5Ibh0hu3avMXgyuX9uK4PBG",
-      "./src/foenxyzBuilder.js": "sha384-cssRO4TYPo8NvjA1bx1K8L7/Z21oNRjPzTcX086L3ojlKkNc3P9dumlWNXcL7ctx",
+      "./src/foenxyzBuilder.js": "sha384-+KtsZ92mqB3Noxu1ucNfhOM8+mRcL7fmiUHYbwZuzF5/0LVvsewQ1pvjYENssFxs",
       "./src/id3.js": "sha384-M2ACICavnBLqUHzi5dqiyg2P7IHwAz3vEaz3RIbMCTyYzw06HJah8LLqTXG0b5yG",
       "./src/keystore.js": "sha384-sFuSMBRG6ZMt1kY87KaqvWQOYSxqWPO86fOQYz5iH2TX3MiRDqt/jasvqcorypUf",
       "./src/lyrics.js": "sha384-MNBHmyqC8yGWS+1BGT5ZmZe9f3Zfzqjwy0kiApCz/VM0fYzuJJ88MDj6Mj1kPmei",
@@ -1314,7 +1328,7 @@
   <link rel="modulepreload" href="./src/editionBuilder.js" integrity="sha384-jvv1PsXzVExPATHoKXZV/c/GR+1wEV2zxvaw7K/6uS1wCCQ6ueiYD0WfQfEhulN/">
   <link rel="modulepreload" href="./src/flacMeta.js" integrity="sha384-eZC48hVfeXBt8jI39Kcgl5b5W50bzD0y2FDiMLd12x02HG8yQ2KFeIQhw+XD6dsO">
   <link rel="modulepreload" href="./src/foenxyz.js" integrity="sha384-iSeRfsDw1vMomhogFEE/OhuZdPMWAB+PFA7kmfp+Z5Ibh0hu3avMXgyuX9uK4PBG">
-  <link rel="modulepreload" href="./src/foenxyzBuilder.js" integrity="sha384-cssRO4TYPo8NvjA1bx1K8L7/Z21oNRjPzTcX086L3ojlKkNc3P9dumlWNXcL7ctx">
+  <link rel="modulepreload" href="./src/foenxyzBuilder.js" integrity="sha384-+KtsZ92mqB3Noxu1ucNfhOM8+mRcL7fmiUHYbwZuzF5/0LVvsewQ1pvjYENssFxs">
   <link rel="modulepreload" href="./src/id3.js" integrity="sha384-M2ACICavnBLqUHzi5dqiyg2P7IHwAz3vEaz3RIbMCTyYzw06HJah8LLqTXG0b5yG">
   <link rel="modulepreload" href="./src/keystore.js" integrity="sha384-sFuSMBRG6ZMt1kY87KaqvWQOYSxqWPO86fOQYz5iH2TX3MiRDqt/jasvqcorypUf">
   <link rel="modulepreload" href="./src/lyrics.js" integrity="sha384-MNBHmyqC8yGWS+1BGT5ZmZe9f3Zfzqjwy0kiApCz/VM0fYzuJJ88MDj6Mj1kPmei">
@@ -1348,7 +1362,7 @@
   <link rel="modulepreload" href="./vendor/noble-hashes/pbkdf2.js" integrity="sha384-WO4WbsYHGdJIcIXS/DJ+onOMytASrP5MvrN1GxVSH1X6agi0co4mv/3M0ddU3KSR">
   <link rel="modulepreload" href="./vendor/noble-hashes/sha2.js" integrity="sha384-YXgpTrphhgj/WMtfF9PcPZQOE57vqATkv4wTjdFflOBTMR5ro2T6S/MkCc9vVH5q">
   <link rel="modulepreload" href="./vendor/noble-hashes/utils.js" integrity="sha384-YFMR8BWPimRHARZs0bAtgjKOWPQL0ND/lZk6QwHVzhzx71FWSqzQb1ToPgVtqapB">
-  <script type="module" src="./src/app.js" integrity="sha384-8ni3JKSXLBeWWux3nDPHlSxm6+u4mgVDLgoziisv8bCMc5mAw6fnjdMne0SFgpLS"></script>
+  <script type="module" src="./src/app.js" integrity="sha384-17VM775A6WHlKZwSaiH411sBUNO58uq9XZDD8yn5PiepWQKNtaQwG2dITtydokb0"></script>
   <script src="./src/startcheck.js" integrity="sha384-6JoX8USB9TaeIj9bC+MU35L+p2R8+ovUHt1VIaQ4pZMRY3PaA/alyFU2y8c/uKYj"></script>
 </body>
 </html>

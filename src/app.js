@@ -17,7 +17,7 @@ import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress }
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
-import { scanIncomingFoenxyz, spendFoenxyz } from './foenxyzBuilder.js'
+import { scanIncomingFoenxyz, spendFoenxyz, mintFoenxyz } from './foenxyzBuilder.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
 import { isBmf, parseBmf, fmtLrcTime } from './bmf.js'
@@ -3050,6 +3050,45 @@ async function onFoenxyzSpend(t, spend) {
   }
 }
 
+async function onFoenxyzMint() {
+  const k = requireKey(); if (k == null) return
+  setStatus("Reading the network's time…")
+  try {
+    const mtp = await provider.getMedianTime()
+    const hatched = mtp - 1 - FX_BURST_AFTER
+    const me = k.publicKey()
+    const state = {
+      phase: FOENXYZ_PHASE.PHOENIX, owner: me, holder: me, price: 0, hatched, advanced: hatched, stage: 0, generation: 1,
+      born: new Uint8Array(32), traits: new Uint8Array(40).fill(63),
+    }
+    const r = await mintFoenxyz(provider, k, {
+      state,
+      confirmSpend: total => confirm('Mint a first phoenix, for testing?\n\nPlain (every trait 63), generation 1, holding a 1-sat bond, its hatch dated ' +
+        `21 days back by the network's clock so it can burst at once.\n\nThis spends ${total.toLocaleString()} sats from your wallet: the bond and the network fee.\n\nProceed?`),
+    })
+    store.add({ txId: r.txId, outputIndex: 0, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(r.tx.outputs[0].script), tokenSats: r.tx.outputs[0].value })
+    renderTokens()
+    setStatus(`✅ Minted a first phoenix: it is in My NFTs. Tx ${short(r.txId)}.`, 'ok')
+  } catch (e) {
+    const msg = (e).message
+    if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }
+    setStatus(`The mint failed: ${msg}`, 'error')
+  }
+}
+
+async function onFoenxyzReplicateOutpoint() {
+  if (requireKey() == null) return
+  const m = /^([0-9a-f]{64}):(\d+)$/.exec(val('fxEggOutpoint').toLowerCase())
+  if (m == null) { setStatus("Enter the egg's outpoint as its txid, a colon and its output's number.", 'error'); return }
+  setStatus('Reading the egg…')
+  let out
+  try { out = (await provider.getSourceTransaction(m[1])).outputs[Number(m[2])] } catch (e) { setStatus(`Its transaction could not be read: ${(e).message}`, 'error'); return }
+  const s = out == null ? null : parseFoenxyzScript(out.script)
+  if (s == null) { setStatus('That output is not a foenxyz token.', 'error'); return }
+  if (s.phase !== FOENXYZ_PHASE.EGG) { setStatus('That is a phoenix: only an egg can be replicated.', 'error'); return }
+  await onFoenxyzSpend({ txId: m[1], outputIndex: Number(m[2]), tokenSats: out.value, lockHex: toHex(out.script) }, 'replicate')
+}
+
 function foenxyzTileEl(t) {
   const s = fxState(t)
   const tile = document.createElement('button')
@@ -5131,6 +5170,8 @@ async function init() {
   ;($('edResellerPct')).addEventListener('input', updateFeePctPreview)
   ;($('edBond')).addEventListener('input', updateFeePctPreview)
   $('btnIncoming').onclick = () => void onCheckIncoming()
+  $('btnFxMint').onclick = () => void onFoenxyzMint()
+  $('btnFxReplicate').onclick = () => void onFoenxyzReplicateOutpoint()
   $('btnTokBackupSave').onclick = () => onTokenBackupSave()
   $('btnTokBackupRestore').onclick = () => void onTokenBackupRestore()
   $('btnTokRescan').onclick = () => void rescanWalletHistory()
