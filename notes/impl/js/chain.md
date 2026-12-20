@@ -10,12 +10,10 @@
     | the URL AS GIVEN               | a page on localhost asks its own /woc/ and /banana/ paths   |
     | a 429 branch WITH BACKOFF      | 500 / 1000 / 1500 ms, three retries                        |
 
-  ★ The one queue and the URL as given were lost in the port and are restored, his words: *"It was not supposed to regress
-    the rate limiter."* · *"Use of localhost in PharLap2 must be restored. Without it, the moment 2 or more people try
-    to use the wallet at the same time, the wallet will stop working for everyone for several minutes."* · *"The
-    reason for localhost is to avoid all traffic to the API as being seen as coming from the same domain. The traffic
-    is instead seen as coming from the user's own IP address."* The port had made a queue per host, and read a host
-    from each URL, which refused the page's own paths ("not a URL"), so on localhost nothing was sent.
+  ★ The one queue and the URL as given keep the wallet working for everyone. Asked through localhost, the services
+    see each user's own IP address; seen as one domain, two or more people using the wallet at once would stop it for
+    everyone for several minutes. So a URL is never parsed for a host: the page's own paths are not URLs, and a queue
+    that read a host from each would send nothing on localhost.
 
   ⛔ 429 IS NOT AN ERROR AND MUST NEVER BE REPORTED AS ONE. It means "ask again shortly". A verifier
     that reports *invalid* when it was merely throttled is worse than one that waits, because the
@@ -40,9 +38,8 @@
 
 ## MIN_REQUEST_GAP_MS
 
-★ 300 ms after each request, inside WhatsOnChain's and BananaBlocks' limit of one request every 250 ms. The
-  deployed wallet waited 350 ms; shortened on purpose, his words: *"The change from 350ms to 300ms was deliberate.
-  That was to speed up performance a little. The actual speed limit set by WoC and BB is 250ms."*
+★ 300 ms after each request: inside WhatsOnChain's and BananaBlocks' limit of one request every 250 ms, and no slower
+  than it needs to be.
 
 ## BANANA_MAIN
 
