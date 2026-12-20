@@ -14,6 +14,8 @@
  *   4 · one life in order: the first egg minted, replicated, given, hatched, priced, bought, advanced, burst into an egg,
  *       that egg replicated and burned, each spend spending the token the one before made
  *   5 · what the builder will not write
+ *   6 · what a wallet finds in its own history (Check Incoming): what it holds at each point of the life, and nothing
+ *       it gave away, sold, burned or saw spent
  *
  *   node test/foenxyz-builder.mjs [jetmora's basic/test/spend-sv.php]
  */
@@ -331,6 +333,39 @@ const built = cases.filter((c) => c.r)
   ok(await refuses({ spend: 'replicate', token: tokenOf(egg), funding: [] }, /./), 'a spend with no coin to pay for it')
   const noBond = await tryIt(() => B.buildFoenxyzMintTx({ key: A, funding: [coin()], state: first, satoshis: 0 }))
   ok(noBond instanceof Error && /at least 1 sat/.test(noBond.message), 'a first egg holding 0 sats')
+}
+
+// ── 6 · WHAT A WALLET FINDS IN ITS OWN HISTORY (Check Incoming) ─────────────────────────────────────────────────────
+{
+  const hashOf = (script) => toHex(Uint8Array.from(createHash('sha256').update(script).digest()).reverse())
+  /** The network as a wallet sees it, from the life's transactions: its history is every one that pays its address; an
+   *  index that lags (`stale`) still lists outputs already spent. */
+  const networkFor = (key, txs, { history = true, stale = [] } = {}) => {
+    const mine = toHex(key.lockingScript())
+    const byId = new Map(txs.map((tx) => [tx.txid(), tx]))
+    const spent = new Set(txs.flatMap((tx) => tx.inputs.map((i) => `${toHex(reversed(i.txid))}:${i.vout}`)))
+    return {
+      getFullAddressHistory: async () => (history ? txs.filter((tx) => tx.outputs.some((o) => toHex(o.script) === mine)).map((tx) => ({ txId: tx.txid(), blockHeight: 0 })) : []),
+      getUtxos: async () => [],
+      getSourceTransaction: async (id) => { const tx = byId.get(id); if (tx == null) throw new Error('no such transaction'); return tx },
+      getUnspentByScriptHash: async (hash) => txs.flatMap((tx) => tx.outputs.map((o, i) => ({ o, i, id: tx.txid() })))
+        .filter((x) => hashOf(x.o.script) === hash && (!spent.has(`${x.id}:${x.i}`) || stale.includes(`${x.id}:${x.i}`)))
+        .map((x) => ({ txId: x.id, outputIndex: x.i, satoshis: x.o.value, script: '', height: 0 })),
+    }
+  }
+  const finds = async (key, txs, cache, opts) => (await B.scanIncomingFoenxyz(networkFor(key, txs, opts), toHex(pub(key)), cache)).map((f) => `${f.txId}:${f.outputIndex}`).sort().join(' ')
+  const at = (r, i) => `${r.txId}:${i}`
+  const all = [mint.tx, ...life.map((r) => r.tx)]
+  ok(await finds(A, all) === at(lr, 0), "★★ at the life's end, A finds the egg it got back when B replicated, and nothing it spent")
+  ok(await finds(Bk, all) === '' && await finds(C, all) === '' && await finds(E, all) === '', 'B, C and E find nothing: given away, sold, burned')
+  ok(await finds(D, all) === at(le, 0), "D finds the egg it got back when E replicated the one it burst into")
+  ok(await finds(C, all.slice(0, 5)) === at(lp, 0), 'midway, before the buy, C finds its phoenix for sale')
+  ok(await finds(C, all, undefined, { stale: [at(lp, 0)] }) === '',
+     "an index that still lists C's sold phoenix as unspent: the sale is in C's history, so the scan leaves it out")
+  ok(await finds(D, all, { scripts: [toHex(le.tx.outputs[0].script)], sinceHeight: 100 }, { history: false }) === at(le, 0),
+     'a quick check finds a held token by its script alone, with no history read')
+  ok(lr.tokenVouts.join() === '0,1' && (await B.scanIncomingFoenxyz(networkFor(A, all), toHex(pub(A)))).every((f) => f.lockHex === toHex(lr.tx.outputs[0].script) && f.satoshis === 1),
+     'what it finds carries its script and its bond')
 }
 
 rmSync(tmp, { recursive: true, force: true })

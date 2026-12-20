@@ -294,6 +294,18 @@ export class WalletProvider {
     return (data?.blocks ?? 0)
   }
 
+  async getMedianTime() {
+    const read = async (base, name) => {
+      const resp = await fetchWithRetry(`${base}/chain/info`)
+      if (!resp.ok) throw new Error(`${name} chain info fetch failed: ${resp.status}`)
+      const t = (await resp.json())?.mediantime
+      if (!Number.isSafeInteger(t) || t <= 0) throw new Error(`${name} chain info has no median time`)
+      return t
+    }
+    try { return await read(BANANA_WOC_BASE, 'BananaBlocks') } catch { }
+    return await read(WOC_BASE, 'WoC')
+  }
+
   async getBlockHeader(height) {
     const hashResp = await fetchWithRetry(`${WOC_BASE}/block/height/${height}`)
     if (!hashResp.ok) throw new Error(`WoC block height fetch failed: ${hashResp.status}`)

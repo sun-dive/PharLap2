@@ -492,6 +492,17 @@ async getChainHeight(): Promise<number>
 
 Current chain tip height (for approximate time-bucketing of activity by block-height delta).
 
+### WalletProvider.getMedianTime
+
+```ts
+async getMedianTime(): Promise<number>
+```
+
+The network's time, as it judges a time lock: the median time of the last 11 blocks (unix seconds), about an hour
+behind the clock. A spend locked to a time is final only once this passes it, so a spend that waits is sent, and its
+lock time chosen, by this and not by the clock. Prefers BananaBlocks' WoC-compatible chain info, falling back to WoC,
+as getTxConfirmation does; both through the shared queue.
+
 ### WalletProvider.getBlockHeader
 
 ```ts

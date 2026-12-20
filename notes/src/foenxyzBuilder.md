@@ -139,3 +139,23 @@ export async function buildFoenxyzMintTx(opts): Promise<{ tx, txId, tokenVouts, 
 ```
 
 The first egg: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the wallet's coins.
+
+## scriptHashOf
+
+```ts
+const scriptHashOf = (lockBytes: Uint8Array): string =>
+```
+
+A script's hash as WhatsOnChain indexes it: SHA-256, its bytes reversed, in hex.
+
+## scanIncomingFoenxyz
+
+```ts
+export async function scanIncomingFoenxyz(provider, pubKeyHex: string, cache?: { scripts, sinceHeight }, extraTxIds = []): Promise<{ txId, outputIndex, lockHex, satoshis, height? }[]>
+```
+
+The foenxyz tokens this wallet holds, found as Phar Lap 2 finds its BRC-226 editions (`scanIncomingEditions`): every
+transaction in its history is read, each output that is a token held by this wallet's key is noted, and each noted
+script asked for where it is unspent. A token's state is in its script, so a script names one state; twins, which
+share one, are each found. One the history shows spent is left out, even where an index still lists it. With `cache` (a check since
+the last), only transactions above `sinceHeight` are read, and the scripts already held are asked for again.

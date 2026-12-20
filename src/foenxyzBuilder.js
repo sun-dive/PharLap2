@@ -2,7 +2,8 @@
 import { Tx, preimage, dsha256, SIGHASH } from '../impl/js/transaction.mjs'
 import { applyFee } from '../impl/js/coins.mjs'
 import { scriptForAddress } from '../impl/js/address.mjs'
-import { txidToWire } from '../impl/js/signer.mjs'
+import { txidToWire, wireToTxid } from '../impl/js/signer.mjs'
+import { toHex, fromHex, reversed } from '../impl/js/bytes.mjs'
 import { sha256 } from '../vendor/noble-hashes/sha2.js'
 import { p2pkhScript, serializeOutput } from './covenant.js'
 import { hash160Bytes } from './bytes.js'
@@ -199,4 +200,47 @@ export async function buildFoenxyzMintTx(opts) {
 
   const changeSats = tx.outputs[changeVout]?.value ?? 0
   return { tx, txId: tx.txid(), tokenVouts: [0], changeVout: changeSats > 0 ? changeVout : null }
+}
+
+const scriptHashOf = (lockBytes) => toHex(reversed(sha256(Uint8Array.from(lockBytes))))
+
+export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds = []) {
+  const mine = pubKeyHex.toLowerCase()
+  const cand = new Map(extraTxIds.map((id) => [id, 0]))
+  try { for (const e of await provider.getFullAddressHistory()) cand.set(e.txId, e.blockHeight || 0) } catch { }
+  try { for (const u of await provider.getUtxos()) if (!cand.has(u.txId)) cand.set(u.txId, u.height || 0) } catch { }
+  const scripts = new Set(cache?.scripts ?? [])
+  const since = cache?.sinceHeight ?? -1
+  const alwaysRead = new Set(extraTxIds)
+  const spentByRead = new Set()
+  for (const [txId, h] of cand) {
+    if (!alwaysRead.has(txId) && since >= 0 && h > 0 && h <= since) continue
+    let tx
+    try { tx = await provider.getSourceTransaction(txId) } catch { continue }
+    for (const i of tx.inputs) spentByRead.add(`${wireToTxid(i.txid)}:${i.vout}`)
+    for (const o of tx.outputs) {
+      const s = parseFoenxyzScript(o.script)
+      if (s != null && toHex(s.holder) === mine) scripts.add(toHex(o.script))
+    }
+  }
+
+  const found = []
+  const seen = new Set()
+  const hashOf = new Map([...scripts].map((lockHex) => [lockHex, scriptHashOf(fromHex(lockHex))]))
+  let bulk = null
+  if (typeof provider.getUnspentByScriptHashes === 'function') {
+    try { bulk = await provider.getUnspentByScriptHashes([...hashOf.values()]) } catch { bulk = null }
+  }
+  for (const [lockHex, hash] of hashOf) {
+    let unspent
+    if (bulk != null) { const u = bulk.get(hash); if (u == null) continue; unspent = u }
+    else { try { unspent = await provider.getUnspentByScriptHash(hash) } catch { continue } }
+    for (const u of unspent) {
+      const key = `${u.txId}:${u.outputIndex}`
+      if (seen.has(key) || spentByRead.has(key)) continue
+      seen.add(key)
+      found.push({ txId: u.txId, outputIndex: u.outputIndex, lockHex, satoshis: u.satoshis ?? PHARLAP_OUTPUT_SATS, ...(u.height ? { height: u.height } : {}) })
+    }
+  }
+  return found
 }

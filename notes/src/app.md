@@ -1705,7 +1705,9 @@ async function onCheckIncoming(opts: { full?: boolean } = {}): Promise<void>
 
 Find new and moved tokens. LOCAL FIRST: when this wallet has a token backup, only transactions above its last
 block are read from the wallet's history, plus any it records whose tokens are not in the list; every held edition is
-still checked for where it now is. `full` reads the whole history instead: the fallback with no backup.
+still checked for where it now is. `full` reads the whole history instead: the fallback with no backup. foenxyz
+tokens are found as editions are: each one in the wallet's history held by this wallet's key, kept if still unspent
+(scanIncomingFoenxyz).
 
 At `const since = localFirst ? markerBackup.readToHeight - 1 : -1`:
 
@@ -2412,11 +2414,114 @@ a packed album is a music release
 function renderTokens(skipWarm = false): void
 ```
 
-At `const active = [...store.active()].sort((a, b) => {`:
+My NFTs: foenxyz eggs and birds in a section of their own above the collections, which show as before
+(renderCollections). The collection code never sees a foenxyz token, so none is fetched or asked about as a
+collection.
+
+At `const held = [...store.active()].sort((a, b) => {`:
 
 Newest first by acquisition height (unconfirmed/unknown = newest), so the order is meaningful even
 after a bulk from-chain recovery (where insertion order is scan order, not chronological). Tiebreak
 by addedAt so freshly minted/received tokens stay on top.
+
+## FOENXYZ
+
+```ts
+const FOENXYZ = 'foenxyz'
+```
+
+A foenxyz token's `kind` in the store, and its `collectionId`, so the token backup carries it as it carries any
+token. FX_HATCH_EARLY, FX_ADVANCE_AFTER, FX_BURST_AFTER and FX_STAGES are beta 5's own times (34 minutes, 21 hours,
+21 days) and stages: shown here, enforced only by the covenant.
+
+## fxClock
+
+```ts
+let fxClock: { mtp: number | null; lag: number; at: number }
+```
+
+The network's time (the median of the last 11 blocks), how far it runs behind this machine's clock, and when it was
+read: at most once a minute. A spend that waits can be sent once the network's time passes its time, not the clock.
+
+## fxBirthTimes
+
+```ts
+const fxBirthTimes: Map<string, number>
+```
+
+An egg's block time, by the transaction it was born in (`born`, or the one it sits in until it first moves). One not
+yet mined is asked again after a minute at most (`fxBirthTried`).
+
+## refreshFoenxyzClock
+
+```ts
+async function refreshFoenxyzClock(birds: StoredToken[]): Promise<void>
+```
+
+Reads the network's time and each egg's block through the provider (BananaBlocks first, then WoC, every call in the
+one queue), and draws My NFTs again when either is new.
+
+## fxWhen
+
+```ts
+function fxWhen(at: number): string | null
+```
+
+When a time on the network's clock comes, on this machine's clock: null once the network has passed it; "in a few
+minutes" when the estimate has passed and the network has not; "in about N min" within the hour; else "from about"
+a date and time.
+
+## fxTraitsSvg
+
+```ts
+function fxTraitsSvg(traits: Uint8Array): string
+```
+
+A token's 40 traits as 40 bars, 2 to 16 pixels for a trait of 0 to 126; its label the 40 numbers.
+
+## fxFacts
+
+```ts
+function fxFacts(t: StoredToken, s: FoenxyzState): { title: string; lines: string[]; traits: string }
+```
+
+What a card says. An egg: its generation, what a replica pays its owner and its holder, and when it hatches (34
+minutes before its block's time, by the network's clock). A phoenix: its generation and stage, its price, its next
+advance (21 hours after the last, to stage 21) and its burst (21 days after its hatch).
+
+## foenxyzCardEl
+
+```ts
+function foenxyzCardEl(t: StoredToken): HTMLElement
+```
+
+A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), its
+outpoint. A record whose script is not a beta 5 token says so, and nothing else.
+
+## foenxyzTileEl
+
+```ts
+function foenxyzTileEl(t: StoredToken): HTMLElement
+```
+
+In the grid: its picture, Egg or Phoenix, its generation; it opens its card.
+
+## foenxyzSectionEl
+
+```ts
+function foenxyzSectionEl(birds: StoredToken[]): HTMLElement
+```
+
+The section, with its count, folding as the other sections fold; cards in the list, tiles in the grid.
+
+## renderCollections
+
+```ts
+function renderCollections(host: HTMLElement, active: StoredToken[], skipWarm: boolean, others: boolean): void
+```
+
+The collections held, as My NFTs has always shown them. With `others` (foenxyz tokens shown above), no collections
+says nothing rather than "No NFTs yet".
 
 At `const groups = new Map()`:
 

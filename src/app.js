@@ -16,6 +16,8 @@ import { analyseCosign, cosignTransaction,  } from './cosign.js'
 import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
+import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
+import { scanIncomingFoenxyz } from './foenxyzBuilder.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
 import { isBmf, parseBmf, fmtLrcTime } from './bmf.js'
@@ -1316,7 +1318,7 @@ function renderCombinePicker() {
   const list = $('edCombineList'); if (list == null) return
   list.innerHTML = ''
   const seen = new Set()
-  const cols = store.active().filter(t => { if (seen.has(t.collectionId)) return false; seen.add(t.collectionId); return true })
+  const cols = store.active().filter(t => { if (t.kind === FOENXYZ || seen.has(t.collectionId)) return false; seen.add(t.collectionId); return true })
   if (cols.length === 0) { list.innerHTML = '<li class="muted" style="font-size:12px">No collections in this wallet yet — mint or hold some singles first.</li>'; updateCombineHint(); return }
   for (const t of cols) {
     const li = document.createElement('li'); li.className = 'combine-row'
@@ -1945,11 +1947,27 @@ async function onCheckIncoming(opts = {}) {
     }
   } catch (e) { errors.push(`editions: ${(e).message}`) }
 
+  let fxAdded = 0
+  try {
+    const held = new Set(store.list().filter(t => t.kind === FOENXYZ && t.lockHex).map(t => t.lockHex))
+    const birds = await scanIncomingFoenxyz(provider, pubKeyHex, localFirst ? { scripts: held, sinceHeight: since } : undefined, extra)
+    for (const b of birds) {
+      if (store.add({
+        txId: b.txId, outputIndex: b.outputIndex, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: b.lockHex,
+        tokenSats: b.satoshis, ...(b.height ? { heightHint: b.height } : {}),
+      })) fxAdded++
+      else {
+        if (store.reactivate(b.txId, b.outputIndex)) fxAdded++
+        if (b.height) store.setHeightHint(b.txId, b.outputIndex, b.height)
+      }
+    }
+  } catch (e) { errors.push(`foenxyz: ${(e).message}`) }
+
   renderTokens()
-  if (errors.length > 0 && added === 0 && edAdded === 0) {
+  if (errors.length > 0 && added === 0 && edAdded === 0 && fxAdded === 0) {
     setStatus(`Scan failed — ${errors.join('; ')}`, 'error')
   } else {
-    setStatus(`Scan complete: ${added} NFT(s) + ${edAdded} edition(s) new.${errors.length ? ' (' + errors.join('; ') + ')' : ''}`, 'ok')
+    setStatus(`Scan complete: ${added} NFT(s) + ${edAdded} edition(s)${fxAdded > 0 ? ` + ${fxAdded} foenxyz` : ''} new.${errors.length ? ' (' + errors.join('; ') + ')' : ''}`, 'ok')
   }
 }
 
@@ -2803,13 +2821,149 @@ function mimeCategory(mime) {
 
 function renderTokens(skipWarm = false) {
   const host = $('tokens')
-  const active = [...store.active()].sort((a, b) => {
+  const held = [...store.active()].sort((a, b) => {
     const ha = a.heightHint ?? Infinity
     const hb = b.heightHint ?? Infinity
     if (ha !== hb) return hb - ha
     return (b.addedAt ?? '').localeCompare(a.addedAt ?? '')
   })
-  if (active.length === 0) { host.innerHTML = '<p class="muted">No NFTs yet. Publish a collection or Check Incoming.</p>'; return }
+  const birds = held.filter(t => t.kind === FOENXYZ)
+  renderCollections(host, held.filter(t => t.kind !== FOENXYZ), skipWarm, birds.length > 0)
+  if (birds.length > 0) { host.prepend(foenxyzSectionEl(birds)); void refreshFoenxyzClock(birds) }
+}
+
+const FOENXYZ = 'foenxyz'
+const FX_HATCH_EARLY = 2040
+const FX_ADVANCE_AFTER = 75600
+const FX_BURST_AFTER = 1814400
+const FX_STAGES = 21
+let fxClock = { mtp: null, lag: 3600, at: 0 }
+const fxBirthTimes = new Map()
+const fxBirthTried = new Map()
+
+const fxState = (t) => { try { return parseFoenxyzScript(hexBytes(t.lockHex ?? '')) } catch { return null } }
+const fxBirthTxId = (t, s) => (s.born.every(b => b === 0) ? t.txId : toHex(Uint8Array.from(s.born).reverse()))
+const sats = (n) => `${n.toLocaleString()} sat${n === 1 ? '' : 's'}`
+
+async function refreshFoenxyzClock(birds) {
+  let changed = false
+  if (Date.now() - fxClock.at > 60000) {
+    fxClock = { ...fxClock, at: Date.now() }
+    try {
+      const mtp = await provider.getMedianTime()
+      fxClock = { mtp, lag: Math.max(0, Math.floor(Date.now() / 1000) - mtp), at: Date.now() }
+      changed = true
+    } catch { }
+  }
+  for (const t of birds) {
+    const s = fxState(t)
+    if (s?.phase !== FOENXYZ_PHASE.EGG) continue
+    const id = fxBirthTxId(t, s)
+    if (fxBirthTimes.has(id) || Date.now() - (fxBirthTried.get(id) ?? 0) < 60000) continue
+    fxBirthTried.set(id, Date.now())
+    try { const c = await provider.getTxConfirmation(id); if (c?.time > 0) { fxBirthTimes.set(id, c.time); changed = true } } catch { }
+  }
+  if (changed) renderTokens(true)
+}
+
+function fxWhen(at) {
+  if (fxClock.mtp != null && fxClock.mtp >= at) return null
+  const ms = (at + fxClock.lag) * 1000
+  const d = new Date(ms)
+  const left = ms - Date.now()
+  if (left <= 0) return 'in a few minutes'
+  if (left < 3600000) return `in about ${Math.max(1, Math.round(left / 60000))} min`
+  return `from about ${d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+}
+
+function fxTraitsSvg(traits) {
+  const bars = Array.from(traits, (v, i) => {
+    const h = 2 + Math.round(Math.min(126, v) / 126 * 14)
+    return `<rect x="${i * 4}" y="${16 - h}" width="3" height="${h}"/>`
+  }).join('')
+  return `<svg class="fx-strip" viewBox="0 0 160 16" width="160" height="16" role="img" aria-label="${escapeHtml(Array.from(traits).join(' '))}">${bars}</svg>`
+}
+
+function fxFacts(t, s) {
+  if (s.phase === FOENXYZ_PHASE.EGG) {
+    const born = fxBirthTimes.get(fxBirthTxId(t, s))
+    const hatch = born == null ? 'hatches about 20 minutes after its block is mined'
+      : (fxWhen(born - FX_HATCH_EARLY) == null ? 'ready to hatch' : `hatches ${fxWhen(born - FX_HATCH_EARLY)}`)
+    return {
+      title: `Egg · generation ${s.generation}`,
+      lines: [`replicate: ${sats(s.fee)} to the owner, ${sats(s.reward)} to the holder`, hatch],
+      traits: "parent's traits",
+    }
+  }
+  const advance = s.stage >= FX_STAGES ? 'fully grown'
+    : (fxWhen(s.advanced + FX_ADVANCE_AFTER) == null ? 'ready to advance' : `next advance ${fxWhen(s.advanced + FX_ADVANCE_AFTER)}`)
+  const burst = fxWhen(s.hatched + FX_BURST_AFTER) == null ? 'ready to burst' : `bursts ${fxWhen(s.hatched + FX_BURST_AFTER)}`
+  return {
+    title: `Phoenix · generation ${s.generation} · stage ${s.stage} of ${FX_STAGES}`,
+    lines: [s.price > 0 ? `for sale at ${sats(s.price)}` : 'not for sale', advance, burst],
+    traits: 'traits',
+  }
+}
+
+function foenxyzCardEl(t) {
+  const s = fxState(t)
+  const card = document.createElement('div')
+  card.className = 'token fx-token'
+  const thumb = document.createElement('div')
+  thumb.className = 'token-thumb'
+  thumb.innerHTML = `<div class="token-thumb-ph fx-thumb">${s?.phase === FOENXYZ_PHASE.EGG ? '🥚' : '🔥'}</div>`
+  const body = document.createElement('div')
+  body.className = 'token-body'
+  const ids = `<div class="mono token-ids">utxo <span class="copy-id" data-copy="${t.txId}" title="${t.txId} — click to copy">${short(t.txId)}</span>:${t.outputIndex}</div>`
+  if (s == null) {
+    body.innerHTML = `<div class="token-name">foenxyz</div><div class="state">Its script is not one this wallet reads.</div>${ids}`
+  } else {
+    const f = fxFacts(t, s)
+    body.innerHTML = `<div class="token-name">${f.title}</div>` +
+      f.lines.map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
+      `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>${ids}`
+  }
+  card.append(thumb, body)
+  return card
+}
+
+function foenxyzTileEl(t) {
+  const s = fxState(t)
+  const tile = document.createElement('button')
+  tile.type = 'button'
+  tile.className = 'token-tile fx-token'
+  tile.innerHTML = `<div class="token-tile-thumb"><div class="token-thumb-ph fx-thumb">${s?.phase === FOENXYZ_PHASE.EGG ? '🥚' : '🔥'}</div></div>` +
+    `<div class="token-tile-cap"><span class="token-tile-name">${s == null ? 'foenxyz' : s.phase === FOENXYZ_PHASE.EGG ? 'Egg' : 'Phoenix'}</span>` +
+    `${s == null ? '' : `<span class="count">gen ${s.generation}</span>`}</div>`
+  tile.onclick = () => {
+    const body = $('tokenModalBody')
+    body.innerHTML = ''
+    body.append(foenxyzCardEl(t))
+    $('tokenModal').style.display = 'flex'
+  }
+  return tile
+}
+
+function foenxyzSectionEl(birds) {
+  const sec = document.createElement('div')
+  sec.className = 'token-section fx-section'
+  const head = document.createElement('div')
+  head.className = 'token-section-head'
+  head.innerHTML = `<span class="chev">▾</span> <span class="token-section-label">🔥 foenxyz</span> <span class="count">${birds.length}</span>`
+  const body = document.createElement('div')
+  body.className = nftView === 'grid' ? 'token-grid token-section-body' : 'token-section-body'
+  for (const t of birds) body.append(nftView === 'grid' ? foenxyzTileEl(t) : foenxyzCardEl(t))
+  head.onclick = e => {
+    if ((e.target).closest('.copy-id, button') != null) return
+    body.hidden = !body.hidden
+    head.querySelector('.chev').textContent = body.hidden ? '▸' : '▾'
+  }
+  sec.append(head, body)
+  return sec
+}
+
+function renderCollections(host, active, skipWarm, others) {
+  if (active.length === 0) { host.innerHTML = others ? '' : '<p class="muted">No NFTs yet. Publish a collection or Check Incoming.</p>'; return }
   const myHash = myPubKeyHash()
   const groups = new Map()
   for (const t of active) {
@@ -4725,7 +4879,7 @@ function renderDiscFeed(feedEl, posts, ctx) {
 
 async function onCheckUpdates() {
   const host = $('updatesFeed')
-  const held = [...new Set(store.active().map(t => t.collectionId))]
+  const held = [...new Set(store.active().filter(t => t.kind !== FOENXYZ).map(t => t.collectionId))]
   if (held.length === 0) {
     host.innerHTML = '<p class="muted">No collections held yet — buy or mint an edition to receive publisher updates.</p>'
     return
