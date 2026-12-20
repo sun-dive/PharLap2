@@ -11,7 +11,7 @@ outputs are not WoC-address-indexed.
 ## APP_VERSION
 
 ```js
-const APP_VERSION = '2.05'
+const APP_VERSION = '2.06'
 ```
 
 Phar Lap's version, changed by hand for each release. Shown at the foot of the page as `Smart NFTs · v<version>`.
