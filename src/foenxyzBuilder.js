@@ -10,7 +10,7 @@ import { hash160Bytes } from './bytes.js'
 import {
   PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH, getSafeUtxos, selectFunding, spentSats, SPEND_CANCELLED,
 } from './collectionBuilder.js'
-import { foenxyzScript, parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE } from './foenxyz.js'
+import { foenxyzScript, parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE, FOENXYZ_INPUTS } from './foenxyz.js'
 
 const { EGG, PHOENIX } = FOENXYZ_PHASE
 const SCOPE = SIGHASH.ALL_FORKID
@@ -18,10 +18,6 @@ const MAX_SIG_LEN = 73
 const FIT_TRIES = 1000
 const SPEND_BYTES = 4000
 const ZERO32 = new Uint8Array(32)
-const INPUTS = [
-  ['spend', 'number'], ['newHolder', 'bytes'], ['lockTime', 'number'], ['header', 'bytes'],
-  ['newPrice', 'number'], ['newFee', 'number'], ['newReward', 'number'],
-]
 const WHAT = {
   newHolder: "the new holder's key", lockTime: 'its lock time', header: "its block's header",
   newPrice: 'its price', newFee: "the eggs' fee", newReward: "the holders' reward",
@@ -51,7 +47,7 @@ function push(data) {
 export function foenxyzUnlock({ sig = [], inputs = {}, spenderOutputs = [], preimage: pre }) {
   if (pre == null) throw new Error('foenxyz: the preimage is what the frame checks; it is required')
   const parts = [push(sig)]
-  for (const [name, kind] of INPUTS) {
+  for (const [name, kind] of FOENXYZ_INPUTS) {
     const v = inputs[name]
     parts.push(push(v == null ? [] : kind === 'number' ? scriptNumber(v, name) : v))
   }
@@ -107,7 +103,7 @@ const SPENDS = {
     outputs: (t) => [t.keep(t.s.phase === EGG ? { holder: t.newHolder, born: t.birth } : { holder: t.newHolder, born: t.birth, price: 0 })],
   },
   hatch: {
-    phase: EGG, signed: true, notBefore: true, inputs: ['lockTime', 'header'],
+    phase: EGG, signed: true, notBefore: true, inputs: ['header'],
     outputs: (t) => [t.keep({ phase: PHOENIX, traits: hatchTraits(t.s.traits, t.header), born: t.birth, hatched: t.lockTime, price: 0, advanced: t.lockTime })],
   },
   burn: { phase: EGG, signed: true, inputs: [], outputs: () => [] },
@@ -117,12 +113,12 @@ const SPENDS = {
     outputs: (t) => [t.keep({ holder: t.newHolder, price: 0 }), payTo(t.s.price, t.s.holder)],
   },
   advance: {
-    phase: PHOENIX, signed: true, notBefore: true, inputs: ['lockTime'],
+    phase: PHOENIX, signed: true, notBefore: true, inputs: [],
     outputs: (t) => [t.keep({ stage: t.s.stage + 1, advanced: t.lockTime })],
   },
   burst: {
-    phase: PHOENIX, signed: true, notBefore: true, inputs: ['lockTime', 'newFee', 'newReward'],
-    outputs: (t) => [t.keep({ phase: EGG, owner: t.s.holder, fee: t.newFee, reward: t.newReward, generation: t.s.generation + 1, born: ZERO32, laid: t.lockTime, stage: 0 })],
+    phase: PHOENIX, signed: true, notBefore: true, inputs: ['newFee', 'newReward'],
+    outputs: (t) => [t.hold(t.s.generation + 1, { phase: EGG, owner: t.s.holder, fee: t.newFee, reward: t.newReward, generation: t.s.generation + 1, born: ZERO32, laid: t.lockTime, stage: 0 })],
   },
 }
 
@@ -146,9 +142,10 @@ export async function buildFoenxyzSpendTx(opts) {
     newPrice: opts.newPrice,
     newFee: opts.newFee,
     newReward: opts.newReward,
-    keep: (changes) => ({ value: bond, script: withFoenxyzFields(lockBytes, changes) }),
+    hold: (value, changes) => ({ value, script: withFoenxyzFields(lockBytes, changes) }),
+    keep: (changes) => t.hold(bond, changes),
   }
-  for (const name of kind.inputs) if (t[name] == null) throw new Error(`foenxyz: a ${opts.spend} needs ${WHAT[name]}`)
+  for (const name of [...kind.inputs, ...(kind.notBefore ? ['lockTime'] : [])]) if (t[name] == null) throw new Error(`foenxyz: a ${opts.spend} needs ${WHAT[name]}`)
   const tx = new Tx(2, [], [], kind.notBefore ? t.lockTime : 0)
 
   tx.inputs.push({ txid, vout: opts.token.outputIndex, script: new Uint8Array(0), sequence: kind.notBefore ? 0xfffffffe : 0xffffffff })
@@ -204,7 +201,8 @@ export async function spendFoenxyz(provider, key, params) {
   if (s == null) throw new Error('foenxyz: not a token this wallet reads')
   const pays = params.spend === 'replicate' ? params.token.satoshis + (s.fee ?? 0) + (s.reward ?? 0)
     : params.spend === 'buy' ? (s.price ?? 0)
-    : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS : 0
+    : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS
+    : params.spend === 'burst' ? Math.max(0, s.generation + 1 - params.token.satoshis) : 0
   return sendFromWallet(provider, params, pays, (funding, feePerKb) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb }),
     [{ txId: params.token.txId, outputIndex: params.token.outputIndex }])
 }

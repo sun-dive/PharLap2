@@ -1,15 +1,15 @@
 # src/foenxyzBuilder.js
 
-foenxyz's spends, beta 6 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
+foenxyz's spends, beta 7 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
 `editionBuilder.js`): the token's input first, then the wallet's coins; the covenant's outputs, the spender's own after
 them, the change last; the unlock sized for the fee; the frame's digest fitted; the unlock made over the final
 transaction; the coins signed last. The token in each output is the one spent, copied, its changed fields written in
 place (`withFoenxyzFields`); only the first egg is written whole (`foenxyzScript`). Transactions are version 2, as
 every covenant spend here is (Chronicle's rules).
 
-Bitcoin BASIC 1.4 beta's frame signs only a digest that fits (`foenxyzDigestFits`), so before the unlock is made, the
-first coin's nSequence is counted down from ffffffff until the covenant's digest fits. The fee is set first, since
-the outputs are in the digest, and the coins are signed after, since their sequence is too.
+The frame Bitcoin BASIC writes from 1.4 beta on signs only a digest that fits (`foenxyzDigestFits`), so before the
+unlock is made, the first coin's nSequence is counted down from ffffffff until the covenant's digest fits. The fee is
+set first, since the outputs are in the digest, and the coins are signed after, since their sequence is too.
 
 The builder writes what each spend writes and leaves every rule to the covenant: a lock time too early, a fee of 0 at
 a burst, a price below 0 are built and refused by the covenant when judged. It refuses only what it cannot write: a
@@ -19,14 +19,6 @@ header that is not 80 bytes, an input the spend needs and was not given.
 `test/foenxyz-builder.mjs` holds it to the compiler (its unlocks and its frame's rule, from `test/foenxyz-vectors.json`)
 and has jetmora's SV interpreter judge every spend: the covenant test's spends, each forbidden one refused, and one
 life in order.
-
-## INPUTS
-
-```ts
-const INPUTS: [name: string, kind: 'number' | 'bytes'][]
-```
-
-The covenant's INPUT line, in its order: what every spend pushes. A spend that does not use one pushes nothing for it.
 
 ## FOENXYZ_SPEND
 
@@ -60,7 +52,8 @@ export function foenxyzUnlock({ sig, inputs, spenderOutputs, preimage }): Uint8A
 ```
 
 A spend's unlocking script, bottom first, as the compiler's covenantUnlock writes it: the signature (empty for a
-replicate or a buy, which anyone may make), each input, the spender's outputs serialized, the preimage.
+replicate or a buy, which anyone may make), each input in the covenant's order (`FOENXYZ_INPUTS`, `foenxyz.js`), the
+spender's outputs serialized, the preimage.
 
 ## foenxyzDigestFits
 
@@ -118,7 +111,8 @@ const SPENDS: Record<string, { phase, signed, notBefore, inputs, outputs }>
 
 Each spend as the covenant states it: the phase it spends (none for a transfer, which spends either), whether the
 holder signs, whether it waits for a lock time (its token's input then not final, the transaction locked to the time),
-the inputs it pushes, and the outputs it writes from the token's own fields.
+the inputs it pushes, and the outputs it writes from the token's own fields. A token output holds the token's own
+sats, but for the burst's egg, which holds its generation: one sat more than its phoenix.
 
 ## buildFoenxyzSpendTx
 
@@ -160,7 +154,7 @@ export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, t
 ```
 
 A spend sent from the wallet (`sendFromWallet`), paying out what it pays: a replica's fee, reward and bond, a buy's
-price, a transfer's 1-sat notice; the token it spends recorded as spent.
+price, a transfer's 1-sat notice, a burst's one sat more for its egg's bond; the token it spends recorded as spent.
 
 ## mintFoenxyz
 

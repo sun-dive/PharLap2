@@ -1,7 +1,7 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
 /**
- * Vectors for `src/foenxyz.js`: foenxyz eggs and birds as Bitcoin BASIC 1.4 beta compiles them from the beta of their
- * covenant given. The oracle is the compiler that makes the covenant, run on its own source: `src/foenxyz.js` must build the
+ * Vectors for `src/foenxyz.js`: foenxyz eggs and birds as the Bitcoin BASIC compiler given compiles them from the beta of
+ * their covenant given. The oracle is the compiler that makes the covenant, run on its own source: `src/foenxyz.js` must build the
  * same locking script byte for byte and read every field back.
  *
  * A token's state is written with the design's names; three slots are each shared by a field only an egg uses and one
@@ -11,7 +11,7 @@
  * For the spends (`src/foenxyzBuilder.js`), the same compiler's unlocking scripts (covenantUnlock) for each spend's
  * shape, and its frame's verdict (digestFits) on digests at and around each edge it draws.
  *
- *   node tools/gen-foenxyz-vectors.mjs <basic-sv-1.4-beta.mjs> <foenxyz-beta-6.bas>
+ *   node tools/gen-foenxyz-vectors.mjs <basic-sv-1.5-beta.mjs> <foenxyz-beta-7.bas>
  *     writes test/foenxyz-vectors.json
  */
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -20,7 +20,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const [compilerPath, sourcePath] = process.argv.slice(2)
-if (!compilerPath || !sourcePath) { console.error('usage: node tools/gen-foenxyz-vectors.mjs <basic-sv-1.4-beta.mjs> <foenxyz-beta-N.bas>'); process.exit(2) }
+if (!compilerPath || !sourcePath) { console.error('usage: node tools/gen-foenxyz-vectors.mjs <basic-sv-1.N-beta.mjs> <foenxyz-beta-N.bas>'); process.exit(2) }
 const { compileCovenant, covenantUnlock, toBytes, digestFits, BASIC_SV_VERSION } = await import(pathToFileURL(resolve(compilerPath)).href)
 const SRC = readFileSync(sourcePath, 'utf8')
 const sha256 = (b) => createHash('sha256').update(b).digest('hex')

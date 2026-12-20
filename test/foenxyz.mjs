@@ -1,7 +1,7 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
 /**
- * foenxyz eggs and birds, beta 6 of their covenant. `src/foenxyz.js` builds each one's locking script byte for byte as
- * Bitcoin BASIC 1.4 beta compiles it, and reads every field back (test/foenxyz-vectors.json, made from the covenant's
+ * foenxyz eggs and birds, beta 7 of their covenant. `src/foenxyz.js` builds each one's locking script byte for byte as
+ * Bitcoin BASIC 1.5 beta compiles it, and reads every field back (test/foenxyz-vectors.json, made from the covenant's
  * own source by tools/gen-foenxyz-vectors.mjs). Anything else is not a foenxyz token.
  *
  *   node test/foenxyz.mjs
@@ -28,7 +28,7 @@ const F = await import(pathToFileURL(out).href)
 let V = null
 try { V = JSON.parse(readFileSync(join(HERE, 'foenxyz-vectors.json'), 'utf8')) } catch {}
 if (V === null) {
-  console.log('⚪  SKIPPED  [foenxyz · vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 6 source>]')
+  console.log('⚪  SKIPPED  [foenxyz · vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 7 source>]')
   rmSync(tmp, { recursive: true, force: true })
   process.exit(0)
 }
@@ -48,8 +48,8 @@ const asJson = (s) => s && JSON.stringify(Object.fromEntries(Object.entries(s).m
   }
   ok(built === V.cases.length, `★★★ all ${V.cases.length} states built byte for byte as ${V.basic} compiles them`)
   ok(read === V.cases.length, `★★★ and every field read back, by the design's names for an egg or a phoenix`)
-  ok(F.FOENXYZ_SCRIPT_BYTES === V.scriptBytes && V.scriptBytes === 1063 && F.FOENXYZ_FIELDS_BYTES === 175 && F.FOENXYZ_TRAITS === 42,
-     `a beta 6 token's script is ${V.scriptBytes} bytes: its fields ${F.FOENXYZ_FIELDS_BYTES}, its traits ${F.FOENXYZ_TRAITS}`)
+  ok(F.FOENXYZ_SCRIPT_BYTES === V.scriptBytes && V.scriptBytes === 1029 && F.FOENXYZ_FIELDS_BYTES === 175 && F.FOENXYZ_TRAITS === 42,
+     `a beta 7 token's script is ${V.scriptBytes} bytes: its fields ${F.FOENXYZ_FIELDS_BYTES}, its traits ${F.FOENXYZ_TRAITS}`)
   const first = tryIt(() => F.foenxyzScript(toState(V.cases[0].state)))
   ok(first instanceof Uint8Array && createHash('sha256').update(first.slice(F.FOENXYZ_FIELDS_BYTES)).digest('hex') === V.code, '★★ the code shipped here is the compiled code, by its hash')
 }
@@ -109,5 +109,5 @@ const asJson = (s) => s && JSON.stringify(Object.fromEntries(Object.entries(s).m
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [foenxyz · beta 6's eggs and birds, as the compiler writes them]`)
+console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [foenxyz · beta 7's eggs and birds, as the compiler writes them]`)
 process.exit(fail === 0 ? 0 : 1)

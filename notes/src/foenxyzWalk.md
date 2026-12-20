@@ -117,8 +117,10 @@ gives back what below it is proved.
 Each step:
 
 1. reads the transaction, checks it hashes to its id, and checks its output is a foenxyz token;
-2. takes each input that could spend a token: an unlock of the covenant's ten pushes or more, whose output is a token;
-3. reads the spend from that input's unlock (the ninth push from the end; the hatch's header is the sixth);
+2. takes each input that could spend a token: an unlock of the covenant's pushes or more (`FOENXYZ_UNLOCK_PUSHES`),
+   whose output is a token;
+3. reads the spend from that input's unlock, and for a hatch its header, each where the covenant's input line puts it
+   (`foenxyzUnlockPush`);
 4. checks the output is where that spend puts a token, and for a hatch, its header (`hatchHeaderFault`);
 5. walks that input back the same way, and stops at the first one proved.
 

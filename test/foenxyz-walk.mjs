@@ -67,7 +67,9 @@ const [phoenix, theirEgg] = V.walks
 const hatchId = phoenix.outpoint.split(':')[0]
 const hatchTx = Tx.parse(V.seen.tx[hatchId])
 const unlock = Script.fromBinary(hatchTx.inputs[0].script)
-const realHeader = Uint8Array.from(unlock.chunks[unlock.chunks.length - 6].data)
+/** Where an input the covenant takes sits in a token input's unlock, as the walk reads it. */
+const at = (chunks, name) => chunks.length - F.FOENXYZ_UNLOCK_PUSHES + 1 + F.FOENXYZ_INPUTS.findIndex(([n]) => n === name)
+const realHeader = Uint8Array.from(unlock.chunks[at(unlock.chunks, 'header')].data)
 const eggId = toHex(reversed(hatchTx.inputs[0].txid))
 const eggBorn = Object.keys(V.seen.blockOf)[0]
 const eggBlock = V.seen.blockOf[eggBorn]
@@ -75,7 +77,7 @@ const eggBlock = V.seen.blockOf[eggBorn]
 function hatchWith(header) {
   const tx = Tx.parse(V.seen.tx[hatchId])
   const chunks = Script.fromBinary(tx.inputs[0].script).chunks
-  chunks[chunks.length - 6] = { op: header.length <= 75 ? header.length : 0x4c, data: Uint8Array.from(header) }
+  chunks[at(chunks, 'header')] = { op: header.length <= 75 ? header.length : 0x4c, data: Uint8Array.from(header) }
   tx.inputs[0].script = Script.toBinary(chunks)
   return tx.hex()
 }
@@ -180,7 +182,7 @@ const out = (tx, id, vout) => JSON.stringify(W.tokenOutputsOf(tx, id, vout))
 ok(out(rep, realEggId, realEgg.vout) === '[0,1]' && out(hatchTx, eggId, hatchTx.inputs[0].vout) === '[0]',
    `a replication puts tokens at outputs ${out(rep, realEggId, realEgg.vout)} (the egg back first), a hatch at ${out(hatchTx, eggId, hatchTx.inputs[0].vout)}`)
 const burnt = Tx.parse(V.seen.tx[repId]), bc = Script.fromBinary(burnt.inputs[0].script).chunks
-bc[bc.length - 9] = { op: 1, data: Uint8Array.of(4) }; burnt.inputs[0].script = Script.toBinary(bc)
+bc[at(bc, 'spend')] = { op: 1, data: Uint8Array.of(4) }; burnt.inputs[0].script = Script.toBinary(bc)
 const coin = rep.inputs[1]
 ok(out(burnt, realEggId, realEgg.vout) === '[]' && out(rep, toHex(reversed(coin.txid)), coin.vout) === '[]' && out(rep, hatchId, 0) === '[]',
    'none for a burn, for its own coin, or for an outpoint it does not spend')

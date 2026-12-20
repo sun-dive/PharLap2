@@ -3,7 +3,7 @@ import { Script } from '../impl/js/script.mjs'
 import { dsha256 } from '../impl/js/transaction.mjs'
 import { toHex, reversed, readU32LE } from '../impl/js/bytes.mjs'
 import { wireToTxid } from '../impl/js/signer.mjs'
-import { parseFoenxyzScript } from './foenxyz.js'
+import { parseFoenxyzScript, FOENXYZ_UNLOCK_PUSHES, foenxyzUnlockPush } from './foenxyz.js'
 import { verifyMerkleProof } from './tokenProtocol.js'
 
 export const FOENXYZ_GENESIS = 'e5a05ac33e96677c76e05eef71f9af43c77b12956d69716438828ec93f4a0f7a:0'
@@ -31,7 +31,7 @@ export function tokenOutputsOf(tx, txid, vout) {
   const input = tx.inputs.find((i) => i.vout === vout && wireToTxid(i.txid) === txid)
   if (input == null) return []
   const chunks = Script.fromBinary(Uint8Array.from(input.script)).chunks
-  return chunks.length < 10 ? [] : (TOKEN_OUTPUTS[pushedNumber(chunks[chunks.length - 9])] ?? [])
+  return chunks.length < FOENXYZ_UNLOCK_PUSHES ? [] : (TOKEN_OUTPUTS[pushedNumber(foenxyzUnlockPush(chunks, 'spend'))] ?? [])
 }
 
 export function targetOf(header) {
@@ -84,19 +84,19 @@ export async function walkFoenxyz(outpoint, deps, { genesis = FOENXYZ_GENESIS, s
     let best = null
     for (const input of tx.inputs) {
       const chunks = Script.fromBinary(Uint8Array.from(input.script)).chunks
-      if (chunks.length < 10) continue
+      if (chunks.length < FOENXYZ_UNLOCK_PUSHES) continue
       const id = wireToTxid(input.txid)
       const spentTx = await txOf(id)
       if (spentTx == null) { fault ??= forged(id); continue }
       const state = parseFoenxyzScript(spentTx.outputs[input.vout]?.script ?? new Uint8Array(0))
       if (state == null) continue
-      const spend = pushedNumber(chunks[chunks.length - 9])
+      const spend = pushedNumber(foenxyzUnlockPush(chunks, 'spend'))
       if (!(TOKEN_OUTPUTS[spend] ?? []).includes(vout)) {
         fault ??= `output ${vout} of ${short(txid)} is not where ${SPEND_NAME[spend] ? `a ${SPEND_NAME[spend]}` : 'its spend'} puts a token`
         continue
       }
       if (spend === 3) {
-        const wrong = await hatchHeaderFault(Uint8Array.from(chunks[chunks.length - 6].data ?? []), { txid: id, state }, deps)
+        const wrong = await hatchHeaderFault(Uint8Array.from(foenxyzUnlockPush(chunks, 'header').data ?? []), { txid: id, state }, deps)
         if (wrong != null) { fault ??= wrong; continue }
       }
       const r = await from(id, input.vout, depth + 1)

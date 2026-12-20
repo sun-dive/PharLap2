@@ -427,8 +427,9 @@ try {
 
   const burst = await spendVia(advanced.id, 0, 'burst', [{ accept: true, text: '7' }, { accept: true, text: '3' }, { accept: true }])
   const b = burst.tx && stateOf(burst.tx, 0)
-  ok(b?.phase === 1 && toHex(b.owner) === toHex(walletKey) && b.fee === 7 && b.reward === 3 && b.generation === 3 && b.laid === MTP - 1 && /^✅ Burst into an egg/.test(burst.status) && await isHeld(burst.id, 0),
-     `★ Burst: asked the fee and the reward, then confirmed; an egg this wallet owns, generation 3, laid at the network's time (${burst.status})`)
+  ok(b?.phase === 1 && toHex(b.owner) === toHex(walletKey) && b.fee === 7 && b.reward === 3 && b.generation === 3 && b.laid === MTP - 1 && /^✅ Burst into an egg/.test(burst.status) && await isHeld(burst.id, 0) &&
+     Number(burst.tx.outputs[0].value) === 3,
+     `★ Burst: asked the fee and the reward, then confirmed; an egg this wallet owns, generation 3, holding 3 sats, laid at the network's time (${burst.status})`)
 
   const twins = await spendVia(E1.txId, 0, 'replicate', [{ accept: true }])
   ok(twins.tx != null && await isHeld(twins.id, 0) && await isHeld(twins.id, 1) && await isSent(`${E1.txId}:0`) && twins.tx.outputs[2].value === 500 && twins.tx.outputs[3].value === 200,

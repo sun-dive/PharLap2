@@ -1,12 +1,12 @@
 # src/foenxyz.js
 
-foenxyz eggs and birds, beta 6 of their covenant: one script with a phase field, 1 an egg and 2 a phoenix, its state
-in ten fields pushed at the front of the script, each at its own fixed width, and after them the same 888 bytes of
+foenxyz eggs and birds, beta 7 of their covenant: one script with a phase field, 1 an egg and 2 a phoenix, its state
+in ten fields pushed at the front of the script, each at its own fixed width, and after them the same 854 bytes of
 code for every token. A token's fees are not fixed (a bird's holder sets its eggs' fees at the burst, and a bird's
 price at will), but they are fields, not code, so the code stays the same; a BRC-226 edition's fees are written into
 its code, which is why its code varies. Tokens are handled as Phar Lap 2 handles BRC-226's: a spend's token is the
 token spent, copied, its changed fields written in their places (withFoenxyzFields, as swapEditionOwner), and only
-the first egg is written whole (foenxyzScript). Written in Bitcoin BASIC 1.4 beta and compiled by it; the source and the game's design are kept
+the first egg is written whole (foenxyzScript). Written in Bitcoin BASIC 1.5 beta and compiled by it; the source and the game's design are kept
 with the game, and the compiled code is shipped here. `test/foenxyz.mjs` holds this file to the compiler's output:
 `test/foenxyz-vectors.json`, made by `tools/gen-foenxyz-vectors.mjs` from the covenant's own source, gives 30 states
 and the script the compiler writes for each, and this file must build every one byte for byte and read every field
@@ -20,7 +20,7 @@ A beta is not the final covenant: the final one never changes, so it follows bet
 const CODE: Uint8Array
 ```
 
-Beta 6's code, the 888 bytes after its fields. Its SHA-256 is recorded in the vectors and checked by the test.
+Beta 7's code, the 854 bytes after its fields. Its SHA-256 is recorded in the vectors and checked by the test.
 
 ## SLOTS
 
@@ -69,8 +69,36 @@ export const FOENXYZ_PHASE = { EGG: 1, PHOENIX: 2 }
 export const FOENXYZ_SCRIPT_BYTES: number
 ```
 
-A beta 6 token's locking script length: 1,063 bytes. `FOENXYZ_FIELDS_BYTES` is its fields' 175, `FOENXYZ_TRAITS` its
+A beta 7 token's locking script length: 1,029 bytes. `FOENXYZ_FIELDS_BYTES` is its fields' 175, `FOENXYZ_TRAITS` its
 traits' 42, so nothing else in the wallet writes either number by hand.
+
+## FOENXYZ_INPUTS
+
+```ts
+export const FOENXYZ_INPUTS: [name: string, kind: 'number' | 'bytes'][]
+```
+
+The covenant's INPUT line, in its order: what every spend pushes. A spend that does not use one pushes nothing for it.
+No time is among them: a hatch, an advance or a burst is locked to its time, and the covenant reads that lock time.
+The builder writes a spend's unlock from it, and the walk reads one back by it.
+
+## FOENXYZ_UNLOCK_PUSHES
+
+```ts
+export const FOENXYZ_UNLOCK_PUSHES: number
+```
+
+How many items a token input's unlock pushes, bottom first: the signature (empty for a spend anyone may make), each
+input, the spender's outputs, the preimage. Beta 7's nine.
+
+## foenxyzUnlockPush
+
+```ts
+export const foenxyzUnlockPush = (chunks, name: string) =>
+```
+
+The item a token input's unlock pushes for one of the covenant's inputs, counted from the unlock's end, so it is found
+wherever the unlock is.
 
 ## nameOf
 
@@ -116,7 +144,7 @@ export function parseFoenxyzScript(script: Uint8Array): FoenxyzState | null
 ```
 
 A token's state by the design's names, or null when the script is not a foenxyz token of this covenant: every field
-pushed at its own width, the 888 code bytes exactly, and a phase of 1 or 2. Anyone can write an output with this script and
+pushed at its own width, the 854 code bytes exactly, and a phase of 1 or 2. Anyone can write an output with this script and
 any state; reading it says what it holds, not that it is genuine. That is the walk's, back to the first egg.
 
 ## withFoenxyzFields

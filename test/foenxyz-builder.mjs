@@ -1,6 +1,6 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
 /**
- * foenxyz's spends, beta 6 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
+ * foenxyz's spends, beta 7 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
  * the token first, the wallet's coins, the covenant's outputs, the spender's own, the change last; the unlock sized for
  * the fee, the frame's digest fitted by counting the first coin's nSequence down, the unlock made over the final
  * transaction, the coins signed last. Every spend is judged by jetmora's SV interpreter (basic/test/spend-sv.php, run as
@@ -38,7 +38,7 @@ const ok = (c, w) => { c ? pass++ : (fail++, console.log(`  ✗ ${w}`)) }
 const skip = (why) => { console.log(`⚪  SKIPPED  [foenxyz spends · ${why}]`); process.exit(0) }
 let V = null
 try { V = JSON.parse(readFileSync(join(HERE, 'foenxyz-vectors.json'), 'utf8')) } catch {}
-if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 6 source>')
+if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 7 source>')
 const JUDGE = resolve(process.argv[2] ?? join(HERE, '..', '..', 'jetmora', 'basic', 'test', 'spend-sv.php'))
 if (!existsSync(JUDGE)) skip(`jetmora's judge is not at ${JUDGE}: node test/foenxyz-builder.mjs <spend-sv.php>`)
 try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not installed, and the judge is PHP') }
@@ -59,8 +59,10 @@ const tryIt = async (f) => { try { return await f() } catch (e) { return e } }
     if (mine === u.unlock) same++; else console.log(`  ✗ unlocked differently: ${u.name}${mine instanceof Error ? ` (${mine.message})` : ''}`)
   }
   ok(same === V.unlocks.length, `★★★ every spend's unlock written byte for byte as ${V.basic} writes it: all ${V.unlocks.length} shapes`)
-  ok(V.layout.signed === true && V.layout.inputs.join() === 'spend,newHolder,lockTime,header,newPrice,newFee,newReward',
-     'the covenant is signed and takes its seven inputs in this order')
+  ok(V.layout.signed === true && V.layout.inputs.join() === 'spend,newHolder,header,newPrice,newFee,newReward' &&
+     F.FOENXYZ_INPUTS.map(([name]) => name).join() === V.layout.inputs.join() && F.FOENXYZ_UNLOCK_PUSHES === V.layout.inputs.length + 3,
+     'the covenant is signed and takes its six inputs in this order, a waiting spend pushing no time: the script reads its lock time; ' +
+     'the wallet writes and the walk reads them in that order')
   const agree = V.fits.filter((f) => B.foenxyzDigestFits(fromHex(f.digest)) === f.fits).length
   ok(agree === V.fits.length && V.fits.some((f) => f.fits) && V.fits.some((f) => !f.fits),
      `★★ the frame's rule on a digest, as the compiler's: ${agree} of ${V.fits.length}, at and around every edge`)
@@ -94,7 +96,8 @@ const OUTPUTS = { replicate: 4, buy: 2, burn: 0 }
 const SIGNED = new Set(['transfer', 'hatch', 'burn', 'price', 'advance', 'burst'])
 const NOT_BEFORE = new Set(['hatch', 'advance', 'burst'])
 
-/** A spend as the wallet builds it, and what it pushed: the inputs, the covenant's outputs, who signed. */
+/** A spend as the wallet builds it, and what it was given: the inputs (a waiting spend's lock time among them, which it
+ *  does not push), the covenant's outputs, who signed. */
 async function build(spend, state, key, o = {}) {
   const token = o.token ?? tokenOf(state)
   const funding = [coin()]
@@ -212,6 +215,8 @@ refusedAsBuilt('burst', 'burst: a reward of 0', await build('burst', bird, HOLDE
 refused('burst', 'burst: by a stranger', burst, (t) => { t.signer = STRANGER })
 refused('burst', "burst: the egg's traits changed", burst, (t) => withOut(t, 0, { traits: PLAIN }))
 refused('burst', 'burst: the generation kept', burst, (t) => withOut(t, 0, { generation: 1 }))
+refused('burst', "burst: its egg holding the phoenix's 1 sat, not its generation's 2", burst, (t) => { t.tx.outputs[0].value = 1 })
+refused('burst', 'burst: its egg holding 3 sats', burst, (t) => { t.tx.outputs[0].value = 3 })
 refused('burst', 'burst an egg', burst, (t) => asToken(t, egg, [[0, { owner: pub(HOLDER), fee: 700, reward: 300, generation: 2, born: Z32, laid: RECYCLE, stage: 0 }]]))
 
 // no such spend
@@ -290,8 +295,9 @@ const built = cases.filter((c) => c.r)
   ok(h.phase === 2 && same(h.traits, bird.traits) && h.hatched === L && h.advanced === L && h.price === 0 && same(h.born, BORN), "a hatch: a phoenix, its traits the header's dice on its egg's, hatched and advanced at the spend's lock time")
   ok(burn.tokenVouts.length === 0 && burn.tx.outputs.length === 1, 'a burn: no token; the bond goes with the change')
   const s = read(burst, 0)
-  ok(s.phase === 1 && same(s.owner, pub(HOLDER)) && s.fee === 700 && s.reward === 300 && s.generation === 2 && s.laid === RECYCLE && same(s.born, Z32) && s.stage === 0 && same(s.traits, bird.traits),
-     "a burst: an egg with the phoenix's traits, its holder now its owner, the fees it set, laid at the spend's lock time")
+  ok(s.phase === 1 && same(s.owner, pub(HOLDER)) && s.fee === 700 && s.reward === 300 && s.generation === 2 && s.laid === RECYCLE && same(s.born, Z32) && s.stage === 0 && same(s.traits, bird.traits) &&
+     burst.tx.outputs[0].value === 2 && burst.token.satoshis === 1,
+     "a burst: an egg with the phoenix's traits, its holder now its owner, the fees it set, laid at the spend's lock time, holding its generation, 2 sats, where the phoenix held 1")
   ok(buy.tx.outputs[1].value === 5000 && same(buy.tx.outputs[1].script, HOLDER.lockingScript()) && same(read(buy, 0).holder, pub(BUYER)) && read(buy, 0).price === 0,
      'a buy: the phoenix for the buyer, not for sale again, its price to its holder')
 }
@@ -307,7 +313,9 @@ const built = cases.filter((c) => c.r)
   ok(same(read(lt, 0).born, wire(lr)) && same(read(lt, 0).holder, pub(C)), "given to C: its born written the first time it moves, the replication's transaction")
   ok(same(read(lh, 0).born, wire(lr)) && read(lh, 0).phase === 2, "hatched by C: born stays the replication's")
   ok(read(lp, 0).price === 5000 && same(read(lb, 0).holder, pub(D)) && lb.tx.outputs[1].value === 5000 && same(lb.tx.outputs[1].script, C.lockingScript()), 'priced at 5,000 by C, bought by D: the price to C')
-  ok(read(la, 0).stage === 1 && read(ls, 0).phase === 1 && same(read(ls, 0).owner, pub(D)) && read(ls, 0).generation === 2, 'advanced by D, burst into an egg D owns, generation 2')
+  ok(read(la, 0).stage === 1 && read(ls, 0).phase === 1 && same(read(ls, 0).owner, pub(D)) && read(ls, 0).generation === 2 && ls.tx.outputs[0].value === 2,
+     'advanced by D, burst into an egg D owns, generation 2, holding 2 sats')
+  ok(le.tx.outputs[0].value === 2 && le.tx.outputs[1].value === 2, "D's egg and E's replica of it each hold 2 sats, their generation")
   ok(same(read(le, 1).holder, pub(E)) && le.tx.outputs[2].value === 700 && same(le.tx.outputs[2].script, D.lockingScript()) && le.tx.outputs[3].value === 300,
      "D's egg replicated by E: the fee and the reward D set, to D")
   ok(lx.tokenVouts.length === 0, "E's egg burned")
