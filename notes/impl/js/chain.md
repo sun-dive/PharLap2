@@ -41,6 +41,12 @@
 ★ 300 ms after each request: inside WhatsOnChain's and BananaBlocks' limit of one request every 250 ms, and no slower
   than it needs to be.
 
+## ANSWER_WITHIN_MS
+
+★ 20 s for a service to start answering, counted from when the request leaves the queue. A request that hears nothing
+  in that time is called off, so the one queue never waits on a service that has stopped answering, and the caller can
+  ask another. Once the answer has begun, its body is not timed: a large output still downloads.
+
 ## BANANA_MAIN
 
 ★★ A SECOND, INDEPENDENT RELAY, and the reason is policy rather than uptime. WhatsOnChain front-ends
@@ -91,10 +97,18 @@ One queue (`queue`) for every request this transport sends, whatever its host, a
 
 ### ChainHttp.request
 
+`request(url, init, { answerWithinMs })`: a caller may set its own limit for an answer, as the sales page does for a
+listing's details (4 s).
+
 At `const after = resp.headers?.get?.('retry-after')`:
 
 ★ Honour Retry-After when the service sends one - it knows, and we are guessing.
   ⚠ Capped: a service asking for an hour should not wedge the wallet for an hour.
+
+### ChainHttp.answered
+
+The request with its limit for an answer: a timer started when the queue runs it, cleared when the answer begins. A
+caller's own signal still calls it off. Without `AbortController`, or with no limit, the request is sent as it is.
 
 ## ``
 

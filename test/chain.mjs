@@ -10,7 +10,7 @@
  *   is deployed code adapted rather than rewritten, and it is graded by `test/wallet-provider.mjs`
  *   against the real file. A `Provider` class here once duplicated eight of its methods; it is gone.
  */
-import { ChainHttp, RateLimiter, ChainError, MIN_REQUEST_GAP_MS } from '../impl/js/chain.mjs'
+import { ChainHttp, RateLimiter, ChainError, MIN_REQUEST_GAP_MS, ANSWER_WITHIN_MS } from '../impl/js/chain.mjs'
 import { Signer, txidToWire } from '../impl/js/signer.mjs'
 import { select, build } from '../impl/js/coins.mjs'
 import { Script } from '../impl/js/script.mjs'
@@ -137,6 +137,37 @@ function provider(table, { maxRetries = 3 } = {}) {
   await fetchImpl()                                    // ← the bypass, exactly as it looked in the wild
   ok(fetches === 2 && slept.filter(x => x === GAP).length === 1,
      '⛔ a bypassed call raises the fetch count and not the gap count - which is what catches it')
+}
+// ══ NO ANSWER: a request that hears nothing in time is called off, so the one queue never waits on it ══
+{
+  const silent = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))
+  const slept = []
+  const http = new ChainHttp({ fetchImpl: silent, sleep: async ms => { slept.push(ms) }, minGapMs: 4242, answerWithinMs: 40 })
+  const t0 = Date.now()
+  const r = await http.request('https://quiet.test/x').then(() => 'answered', e => e.message)
+  ok(/no answer from https:\/\/quiet\.test\/x within 40 ms/.test(r) && Date.now() - t0 >= 35 && slept.includes(4242),
+     `★★ a service that never answers is called off after the limit, and the queue moves on: ${r}`)
+  ok(ANSWER_WITHIN_MS === 20000, '★ the limit for an answer is 20 s')
+}
+{
+  let first = true
+  const slowThenQuick = (url, init) => {
+    if (first) { first = false; return new Promise(res => setTimeout(() => res(resp({ n: 1 })), 80)) }
+    return new Promise((res, reject) => { init.signal.addEventListener('abort', () => reject(init.signal.reason)); setTimeout(() => res(resp({ n: 2 })), 5) })
+  }
+  const http = new ChainHttp({ fetchImpl: slowThenQuick, sleep: async () => {}, answerWithinMs: 60 })
+  const got = await Promise.allSettled([http.request('https://a.test/slow', undefined, { answerWithinMs: 1000 }), http.request('https://a.test/quick')])
+  ok(got.every(g => g.status === 'fulfilled'),
+     `★★ the limit starts when a request leaves the queue: one that waited 80 ms in line still has its 60 ms (${got.map(g => g.status).join(', ')})`)
+}
+{
+  const ctl = new AbortController()
+  const silent = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('called off by its caller'))))
+  const http = new ChainHttp({ fetchImpl: silent, sleep: async () => {}, answerWithinMs: 10000 })
+  setTimeout(() => ctl.abort(), 20)
+  const t0 = Date.now()
+  const r = await http.request('https://a.test/x', { signal: ctl.signal }).then(() => 'answered', e => e.message)
+  ok(r === 'called off by its caller' && Date.now() - t0 < 2000, `a caller's own signal still calls it off (${r})`)
 }
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [chain · offline, injected transport]`)
 process.exit(fail === 0 ? 0 : 1)
