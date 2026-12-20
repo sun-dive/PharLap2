@@ -2513,6 +2513,16 @@ Whether each card's outpoint is still its token's tip. A token's state is in its
 is looked up by its hash, all in one call (`getUnspentByScriptHashes`). A card whose outpoint is listed is the tip;
 one not listed is followed (`fxFollow`). Returns whether any card changed.
 
+## fxTip
+
+```ts
+async function fxTip(from: { txId, outputIndex }, holderHex: string): Promise<{ txId, outputIndex, lockHex?, tokenSats? } | null>
+```
+
+Where a token is now, followed forward from an outpoint while the key given holds it: each spend found exactly
+(`getSpendingTx`), read, and the token taken where that spend puts it (`tokenOutputsOf`, the first of its token
+outputs). Null once the token has left that key. A network error is thrown, so the caller changes nothing.
+
 ## fxFollow
 
 ```ts
@@ -2528,9 +2538,9 @@ A card follows its token while this wallet holds it, and is gone once someone el
 | the egg transferred, or the phoenix bought | gone from the wallet |
 | the egg burned | gone from the wallet |
 
-Each step is found exactly: the spend of the card's outpoint (`getSpendingTx`), read, and where that spend puts the
-token (`tokenOutputsOf`, the first of its token outputs). The script index is not followed, as anyone can write an
-output with a token's script. An index can be behind, so a card whose outpoint is not spent stays as it is.
+Each step is found exactly (`fxTip`, followed while this wallet's key holds the token). The script index is not
+followed, as anyone can write an output with a token's script. An index can be behind, so a card whose outpoint is not
+spent stays as it is.
 
 The card's old record is marked sent, its kept proof forgotten, and the token's new place kept as a card of its own.
 That card is then walked back to the first egg like any other.
@@ -2611,10 +2621,41 @@ A token's card: an egg or a fire for its picture, its facts, its traits drawn (a
 function foenxyzActionsEl(t: StoredToken, s: FoenxyzState): HTMLElement
 ```
 
-A card's buttons, only those that can be sent now (his choice, 20 Dec). An egg: Replicate, which anyone may; and for
+A card's buttons, only those that can be sent now. An egg: Replicate, which anyone may; and for
 the egg's holder, Transfer, Hatch once its block is mined and the network's time has reached the block's less 34
 minutes, and Burn. A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
-the last, Burst once 21 days have passed since its hatch. None in a watch-only wallet.
+the last, Burst once 21 days have passed since its hatch, and Share while it is for sale (it copies the phoenix's buy
+link, `fxBuyLink`). A phoenix for sale that someone else holds: Buy. None in a watch-only wallet.
+
+## fxBuyLink
+
+```ts
+const fxBuyLink = (t: StoredToken) => string
+```
+
+A phoenix's buy link, a plain wallet link: the wallet's own address with `#fx=txid:output`. Its
+holder shares it; the bird sells straight from the holder's wallet. `fxLinkInHash` reads one from the address.
+
+## openFxLink
+
+```ts
+async function openFxLink(outpoint: string): Promise<void>
+```
+
+A buy link opened, at load once the wallet is open, or typed into an open wallet. The link is cleared from the
+address. Its token is read and followed forward while its holder holds it (`fxTip`), so a link shared before the
+holder repriced or advanced the bird still opens it as it is now. Its card is shown (`showFxCard`), with Buy if it is
+for sale, and walked back to the first egg; the card is drawn again when the walk is done. A token that has left its
+holder's wallet (sold or given) says so.
+
+## fxWalkSays
+
+```ts
+function fxWalkSays(t: StoredToken): string
+```
+
+What the walk found, for a buy's confirm: proved back to the first egg, not proved and why, or not finished. Nothing is
+refused; the buyer is told before anything is paid.
 
 ## FX_DONE
 
@@ -2633,9 +2674,10 @@ async function onFoenxyzSpend(t: StoredToken, spend: string): Promise<void>
 A card's button: the spend asked for, through `spendFoenxyz` (the wallet's coins, its confirm, its broadcast), as
 BRC-226's buttons send theirs. A transfer goes to the key typed above My NFTs; a price and a burst's fee and reward
 are asked for. A spend that waits (a hatch, an advance, a burst) states the network's time when it is sent, less a
-second, the time a spend can state and be final at once (his choice, 20 Dec: the time it is sent); a hatch brings the
-header of its egg's block (`getBlockHeaderBytes`). Once sent, the token spent is marked sent and each token the spend
-made for this wallet is kept.
+second, the time a spend can state and be final at once, so its clock starts when it is sent; a hatch brings the
+header of its egg's block (`getBlockHeaderBytes`). A buy's confirm says what the walk found (`fxWalkSays`), and its
+card's window closes once the buy is sent. Once sent, the token spent is marked sent and each token the spend made for
+this wallet is kept.
 
 ## onFoenxyzMint
 

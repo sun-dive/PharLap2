@@ -2924,19 +2924,23 @@ async function fxCheckTips(birds) {
   return changed
 }
 
-async function fxFollow(t) {
-  let at = { txId: t.txId, outputIndex: t.outputIndex }
+async function fxTip(from, holderHex) {
+  let at = from
   for (let hop = 0; hop < FX_FOLLOW_HOPS; hop++) {
-    let spender
-    try { spender = await provider.getSpendingTx(at.txId, at.outputIndex) } catch { return false }
-    if (spender == null) break
-    let tx
-    try { tx = await provider.getSourceTransaction(spender.txId) } catch { return false }
+    const spender = await provider.getSpendingTx(at.txId, at.outputIndex)
+    if (spender == null) return at
+    const tx = await provider.getSourceTransaction(spender.txId)
     const v = tokenOutputsOf(tx, at.txId, at.outputIndex)[0]
     const s = v == null ? null : parseFoenxyzScript(tx.outputs[v].script)
-    if (s == null || toHex(s.holder) !== pubKeyHex) { at = null; break }
+    if (s == null || toHex(s.holder) !== holderHex) return null
     at = { txId: spender.txId, outputIndex: v, lockHex: toHex(tx.outputs[v].script), tokenSats: tx.outputs[v].value }
   }
+  return at
+}
+
+async function fxFollow(t) {
+  let at
+  try { at = await fxTip({ txId: t.txId, outputIndex: t.outputIndex }, pubKeyHex) } catch { return false }
   if (at != null && at.txId === t.txId && at.outputIndex === t.outputIndex) return false
   store.markSent(t.txId, t.outputIndex)
   fxKeepProved(fxOutpoint(t), null)
@@ -3018,6 +3022,7 @@ function foenxyzCardEl(t) {
   const s = fxState(t)
   const card = document.createElement('div')
   card.className = 'token fx-token'
+  card.dataset.outpoint = fxOutpoint(t)
   const thumb = document.createElement('div')
   thumb.className = 'token-thumb'
   thumb.innerHTML = `<div class="token-thumb-ph fx-thumb">${s?.phase === FOENXYZ_PHASE.EGG ? '🥚' : '🔥'}</div>`
@@ -3062,11 +3067,70 @@ function foenxyzActionsEl(t, s) {
     button('Price', 'price')
     if (s.stage < FX_STAGES && fxWhen(s.advanced + FX_ADVANCE_AFTER) == null) button('Advance', 'advance')
     if (fxWhen(s.hatched + FX_BURST_AFTER) == null) button('Burst', 'burst')
+    if (s.price > 0) {
+      const share = document.createElement('button')
+      share.textContent = 'Share'
+      share.className = 'secondary'
+      share.title = 'Copy a link anyone can buy this phoenix from'
+      share.dataset.share = 'buy'
+      share.onclick = () => {
+        void navigator.clipboard?.writeText(fxBuyLink(t))
+        toast('Copied ✓')
+        setStatus(`Buy link copied: anyone who opens it can buy this phoenix for ${sats(s.price)}.`, 'ok')
+      }
+      actions.append(share)
+    }
+  } else if (s.price > 0) {
+    button(`Buy for ${sats(s.price)}`, 'buy', true)
   }
   return actions
 }
 
-const FX_NOUN = { replicate: 'replica', transfer: 'transfer', hatch: 'hatch', burn: 'burn', price: 'price change', advance: 'advance', burst: 'burst' }
+const fxBuyLink = (t) => `${location.origin}${APP_BASE}#fx=${t.txId}:${t.outputIndex}`
+const fxLinkInHash = () => {
+  const v = (new URLSearchParams(location.hash.replace(/^#/, '')).get('fx') ?? '').toLowerCase()
+  return /^[0-9a-f]{64}:\d+$/.test(v) ? v : null
+}
+
+function showFxCard(t) {
+  const body = $('tokenModalBody')
+  body.innerHTML = ''
+  body.append(foenxyzCardEl(t))
+  $('tokenModal').style.display = 'flex'
+}
+
+async function openFxLink(outpoint) {
+  history.replaceState(null, '', location.pathname + location.search)
+  if (provider == null) return
+  activateTab('tokens')
+  setStatus('Reading the phoenix…')
+  const [txId, at] = outpoint.split(':')
+  let tip
+  try {
+    const out = (await provider.getSourceTransaction(txId)).outputs[Number(at)]
+    const s = out == null ? null : parseFoenxyzScript(out.script)
+    if (s == null) { setStatus('That link does not lead to a foenxyz token.', 'error'); return }
+    tip = await fxTip({ txId, outputIndex: Number(at), lockHex: toHex(out.script), tokenSats: out.value }, toHex(s.holder))
+  } catch (e) { setStatus(`It could not be read: ${(e).message}`, 'error'); return }
+  if (tip == null) { setStatus('That phoenix has left its seller\'s wallet: it was sold or given away.', 'error'); return }
+  const t = { txId: tip.txId, outputIndex: tip.outputIndex, lockHex: tip.lockHex, tokenSats: tip.tokenSats, kind: FOENXYZ }
+  const s = fxState(t)
+  showFxCard(t)
+  setStatus(s.phase !== FOENXYZ_PHASE.PHOENIX ? 'An egg: anyone can replicate it.'
+    : s.price > 0 ? `For sale at ${sats(s.price)}, straight from its holder's wallet.` : 'This phoenix is not for sale.', s.phase === FOENXYZ_PHASE.PHOENIX && !(s.price > 0) ? 'error' : 'info')
+  const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex }).catch(e => ({ result: 'unread', reason: (e).message }))
+  fxWalks.set(fxOutpoint(t), { ...r, at: Date.now() })
+  if ($('tokenModal').style.display === 'flex' && $('tokenModalBody').querySelector('.fx-token')?.dataset.outpoint === fxOutpoint(t)) showFxCard(t)
+}
+
+function fxWalkSays(t) {
+  const w = fxWalks.get(fxOutpoint(t))
+  if (w?.result === 'proved') return 'It is proved back to the first egg. '
+  if (w?.result === 'not proved') return `⚠ It is NOT proved back to the first egg: ${w.reason}. `
+  return 'Its walk back to the first egg has not finished. '
+}
+
+const FX_NOUN = { replicate: 'replica', transfer: 'transfer', hatch: 'hatch', burn: 'burn', price: 'price change', buy: 'buy', advance: 'advance', burst: 'burst' }
 
 const FX_DONE = {
   replicate: () => 'Replicated: your new egg is in My NFTs.',
@@ -3074,6 +3138,7 @@ const FX_DONE = {
   hatch: () => 'Hatched: your phoenix is in My NFTs.',
   burn: () => 'Burned: its bond is back in your wallet.',
   price: (p) => (p.newPrice > 0 ? `For sale at ${sats(p.newPrice)}.` : 'Taken off sale.'),
+  buy: () => 'Bought: your phoenix is in My NFTs.',
   advance: (p, s) => `Advanced to stage ${s.stage + 1} of ${FX_STAGES}.`,
   burst: () => 'Burst into an egg: it is in My NFTs.',
 }
@@ -3104,6 +3169,9 @@ async function onFoenxyzSpend(t, spend) {
         `${sats(s.reward)} to its holder${toHex(s.holder) === pubKeyHex ? ' (you)' : ''}, a ${sats(token.satoshis)} bond for your egg, and the network fee.`
     } else if (spend === 'burn') {
       ask = `Burn this egg and take back its ${sats(token.satoshis)} bond, less the network fee?\n\n⚠ This destroys the egg for good. It cannot be undone.`
+    } else if (spend === 'buy') {
+      ask = `Buy this phoenix for ${sats(s.price)}?\n\n${fxWalkSays(t)}It comes to this wallet, and the price goes to its holder. ` +
+        'This spends {total} sats from your wallet: the price and the network fee.'
     } else if (spend === 'price') {
       const p = fxAskSats('Price for this phoenix, in sats (0: not for sale):', String(s.price))
       if (p == null) return
@@ -3151,6 +3219,7 @@ async function onFoenxyzSpend(t, spend) {
         store.add({ txId: r.txId, outputIndex: v, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value })
       }
     }
+    if (spend === 'buy') $('tokenModal').style.display = 'none'
     renderTokens()
     setStatusHtml(`✅ ${escapeHtml(FX_DONE[spend](params, s))} Tx ${idChip(r.txId)}.`, 'ok')
   } catch (e) {
@@ -5400,6 +5469,8 @@ async function init() {
   $('cvFundCopy').onclick = () => void navigator.clipboard?.writeText(address)
   $('cvFundDone').onclick = () => void onGetCopy()
   window.addEventListener('hashchange', () => {
+    const fx = fxLinkInHash()
+    if (fx != null) { void openFxLink(fx); return }
     const r = parseHashRoute()
     if (r) void openCollectionView(r.c, r.h, r.g, r.src)
     else closeCollectionView()
@@ -5430,6 +5501,8 @@ async function init() {
     localStorage.setItem(IMPORTED_KEY, loaded.key.address())
     loadAliases(); renderTokens(); renderContacts(); refreshNameSurfaces()
   }
+  const fxLink = fxLinkInHash()
+  if (fxLink != null) void openFxLink(fxLink)
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => void init())

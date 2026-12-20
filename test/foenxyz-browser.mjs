@@ -13,7 +13,9 @@
  * Its buttons send each spend through the wallet's own coins, confirm and broadcast, and jetmora's SV interpreter (found
  * beside this repository) judges every transaction the page broadcast, whole. The wallet's key never leaves the page: a
  * token given to it is built here by another key. Each card's walk back to the first egg runs on the chain as it was
- * recorded once (test/foenxyz-walk-vectors.json, local; without it that part is skipped, and says so).
+ * recorded once (test/foenxyz-walk-vectors.json, local; without it that part is skipped, and says so). A phoenix's buy
+ * link: its holder's Share copies it, and opened in the wallet it shows the bird where it is now, followed while its
+ * seller holds it, with Buy; the buy the page broadcast is judged whole.
  *
  *   node test/foenxyz-browser.mjs [--shots <folder>]        (CHROMIUM=/path/to/chromium to choose the browser)
  */
@@ -610,6 +612,87 @@ try {
     ok(!second.some(q => q.url.includes(`/tx/${phoenix.txId}/`)) && second.some(q => q.url.includes(`/tx/${UNMINED}/proof/tsc`)),
        `★ its walk not run again (nothing asked about its transaction), while the egg still waiting is walked again (${second.length} calls)`)
   }
+
+  console.log("11 · a phoenix's buy link: shared by its holder, opened and bought in another wallet")
+  const seller = Signer.fromPrivateKey(new Uint8Array(32).fill(26)), elsewhere = Signer.fromPrivateKey(new Uint8Array(32).fill(27))
+  const scriptHash = (script) => Buffer.from(createHash('sha256').update(script).digest()).reverse().toString('hex')
+  const coinOf = (label) => [{ utxo: { txId: sha(label), outputIndex: 0, satoshis: 100000, script: '' } }]
+  /** A phoenix of the seller's, minted on the test's chain, at the price given. */
+  function sellersPhoenix(label, price) {
+    const script = F.foenxyzScript(bird({ price, stage: 5 }, seller.publicKey()))
+    const tx = new Tx(2, [{ txid: Uint8Array.from(Buffer.from(sha(`${label}: its coin`), 'hex')), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [{ value: 1, script }], 0)
+    raw.set(tx.txid(), tx.hex())
+    unspent.set(scriptHash(script), [{ tx_hash: tx.txid(), tx_pos: 0, value: 1, height: 980001 }])
+    return { txId: tx.txid(), outputIndex: 0, satoshis: 1, lockBytes: script, lockHex: toHex(script) }
+  }
+  const linkTo = (t, n) => `${BASE}?open=${n}#fx=${t.txId}:${t.outputIndex}`
+  const modalCard = () => ev(`(() => { const c = document.querySelector('#tokenModalBody .fx-token'); if (document.getElementById('tokenModal').style.display !== 'flex' || !c) return null
+    return { outpoint: c.dataset.outpoint, title: c.querySelector('.token-name')?.textContent ?? '', lines: [...c.querySelectorAll('.state')].map(x => x.textContent.trim()),
+      buttons: [...c.querySelectorAll('button[data-spend]')].map(b => b.dataset.spend + ':' + b.textContent) } })()`)
+
+  const selling = record('a phoenix this wallet sells', F.foenxyzScript(bird({ price: 7000, stage: 2 }, walletKey)))
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([selling]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  ok(await until(`${cardOf(selling.txId)}?.querySelector('button[data-share="buy"]') != null`), "a phoenix this wallet holds, for sale: its card shows Share")
+  const copied11 = await ev(`(async () => { let got = null; navigator.clipboard.writeText = async (t) => { got = t }
+    ${cardOf(selling.txId)}.querySelector('button[data-share="buy"]').click(); await new Promise(r => setTimeout(r, 50)); return got })()`)
+  ok(copied11 === `${new URL(BASE).origin}/#fx=${selling.txId}:0` && /^Buy link copied: anyone who opens it can buy this phoenix for 7,000 sats\.$/.test(await statusNow()),
+     `★ Share copies its buy link, a plain wallet link: ${copied11}`)
+
+  const sale = sellersPhoenix('a phoenix for sale', 5000)
+  const BUYER_COIN = { tx_hash: sha("the buyer's coin"), tx_pos: 0, value: 100000, height: 980000 }
+  coins = [BUYER_COIN]
+  const sentBefore = broadcasts.length
+  await go(linkTo(sale, 1)); await walletShown()
+  ok(await until(`document.querySelector('#tokenModalBody .fx-token')?.dataset.outpoint === '${sale.txId}:0'`, 20000), 'the link opened in the wallet: the phoenix\'s card')
+  ok(await until("/✗ not proved/.test(document.querySelector('#tokenModalBody .fx-walk')?.textContent ?? '')", 30000), 'its walk run: a phoenix minted from a coin, not proved')
+  const seen = await modalCard()
+  ok(seen?.title === 'Phoenix · generation 2 · stage 5 of 21' && seen.lines[0] === 'for sale at 5,000 sats' && seen.buttons.join(' ') === 'buy:Buy for 5,000 sats' &&
+     await ev("location.hash") === '' && /^For sale at 5,000 sats, straight from its holder's wallet\.$/.test(await statusNow()),
+     `★★ its card: its facts, its price, Buy (${JSON.stringify(seen?.buttons)}), the link cleared from the address`)
+  replies = [{ accept: true }]
+  const said11 = dialogs.length, was11 = await statusNow()
+  await ev(`document.querySelector('#tokenModalBody button[data-spend="buy"]').click(), 1`)
+  await until(`(() => { const t = document.getElementById('status').textContent; return t !== ${JSON.stringify(was11)} && /^(✅|Cancelled|The .* failed)/.test(t) })()`, 30000)
+  const bought11 = broadcasts.length > sentBefore ? Tx.parse(broadcasts[broadcasts.length - 1].hex) : null
+  const b11 = bought11 && F.parseFoenxyzScript(bought11.outputs[0].script)
+  const p2pkh = (pub) => '76a914' + createHash('ripemd160').update(createHash('sha256').update(pub).digest()).digest('hex') + '88ac'
+  ok(b11 != null && toHex(b11.holder) === toHex(walletKey) && b11.price === 0 && bought11.outputs[1].value === 5000 && toHex(bought11.outputs[1].script) === p2pkh(seller.publicKey()) &&
+     toHex(Uint8Array.from(bought11.inputs[0].txid).reverse()) === sale.txId && await isHeld(bought11.txid(), 0) && /^✅ Bought: your phoenix is in My NFTs\. Tx /.test(await statusNow()) &&
+     await ev("document.getElementById('tokenModal').style.display") === 'none',
+     `★★★ Buy: the phoenix this wallet's, off sale; the 5,000 sats to its seller; kept in My NFTs (${await statusNow()})`)
+  const ask11 = dialogs.slice(said11)[0]?.message ?? ''
+  ok(/^Buy this phoenix for 5,000 sats\?/.test(ask11) && /⚠ It is NOT proved back to the first egg: .*spends no foenxyz token/.test(ask11) && /This spends [\d,]+ sats from your wallet: the price and the network fee\./.test(ask11),
+     "★ its confirm says what the walk found before anything is paid")
+  if (canJudge && bought11 != null) {
+    const valueOf11 = (x) => { const k = `${toHex(Uint8Array.from(x.txid).reverse())}:${x.vout}`; if (k === `${BUYER_COIN.tx_hash}:0`) return BUYER_COIN.value
+      for (const b of broadcasts) { const t = Tx.parse(b.hex); if (t.txid() === k.split(':')[0]) return t.outputs[x.vout].value } return undefined }
+    const hex11 = bought11.hex()
+    const cases = [{ tx: hex11, input: 0, lock: sale.lockHex, amount: 1, unlock: toHex(bought11.inputs[0].script) },
+      ...bought11.inputs.slice(1).map((x, k) => ({ tx: hex11, input: 1 + k, lock: walletLock, amount: valueOf11(x), unlock: toHex(x.script) }))]
+    const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+    ok(cases.every(c => c.amount > 0) && v.every(x => x.ok), `★★★ the buy the page broadcast, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  const repriced = sellersPhoenix('a phoenix repriced since its link was shared', 3000)
+  const priced11 = await B.buildFoenxyzSpendTx({ spend: 'price', token: repriced, key: seller, funding: coinOf("the seller's coin"), newPrice: 4000 })
+  raw.set(priced11.txId, priced11.tx.hex()); spentBy.set(`${repriced.txId}:0`, priced11.txId)
+  await go(linkTo(repriced, 2)); await walletShown()
+  ok(await until(`document.querySelector('#tokenModalBody .fx-token')?.dataset.outpoint === '${priced11.txId}:0'`, 20000) && (await modalCard())?.lines[0] === 'for sale at 4,000 sats',
+     '★★ a link shared before its holder repriced it: followed to where it is now, at its new price')
+
+  const sold = sellersPhoenix('a phoenix sold since its link was shared', 2000)
+  const soldTx = await B.buildFoenxyzSpendTx({ spend: 'buy', token: sold, key: elsewhere, funding: coinOf('a coin of someone else'), newHolderPubKey: elsewhere.publicKey() })
+  raw.set(soldTx.txId, soldTx.tx.hex()); spentBy.set(`${sold.txId}:0`, soldTx.txId)
+  await ev(`location.hash = '#fx=${sold.txId}:0', 1`)
+  ok(await until("/^That phoenix has left its seller's wallet: it was sold or given away\\.$/.test(document.getElementById('status').textContent)", 20000),
+     `★ a link to a phoenix sold since, opened in the open wallet: it says so (${await statusNow()})`)
+
+  const offSale = sellersPhoenix('a phoenix not for sale', 0)
+  await go(linkTo(offSale, 3)); await walletShown()
+  ok(await until(`document.querySelector('#tokenModalBody .fx-token')?.dataset.outpoint === '${offSale.txId}:0'`, 20000) && (await modalCard())?.buttons.length === 0 &&
+     await statusNow() === 'This phoenix is not for sale.', 'a phoenix not for sale: its card, no Buy')
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)
 }
