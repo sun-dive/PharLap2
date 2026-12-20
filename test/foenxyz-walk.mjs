@@ -29,8 +29,17 @@ if (V === null) { console.log('⚪  SKIPPED  [foenxyz walk · vectors not presen
 
 const tmp = mkdtempSync(join(tmpdir(), 'fxw-'))
 await link({ entryPoints: [join(HERE, '..', 'src', 'foenxyzWalk.js')], outfile: join(tmp, 'w.mjs') })
+await link({ entryPoints: [join(HERE, '..', 'src', 'foenxyz.js')], outfile: join(tmp, 'f.mjs') })
 const W = await import(pathToFileURL(join(tmp, 'w.mjs')).href)
+const F = await import(pathToFileURL(join(tmp, 'f.mjs')).href)
 rmSync(tmp, { recursive: true, force: true })
+// ⚠ The recording is of real tokens on mainnet; once the covenant moves to a new beta, they are another script, which
+//   this wallet no longer reads. ⇒ SKIP loudly until a life of this beta is recorded.
+const [genesisTx, genesisOut] = V.genesis.split(':')
+if (F.parseFoenxyzScript(Tx.parse(V.seen.tx[genesisTx]).outputs[Number(genesisOut)].script) == null) {
+  console.log('⚪  SKIPPED  [foenxyz walk · the recorded walk is of another beta\'s tokens: record a life of this one: node tools/gen-foenxyz-walk-vectors.mjs <txid:vout> …]')
+  process.exit(0)
+}
 
 /** The chain as it answered, with whatever a case changes on top; an answer it never gave fails the case. */
 function chain(change = {}) {
@@ -86,7 +95,7 @@ const g = await walk(V.genesis)
 ok(g.result === 'proved' && g.steps === 0, 'the first phoenix itself: proved, no steps')
 
 console.log('2 · what is not a token, or not descended from the first one')
-const replicaId = Object.keys(V.seen.tx).find((id) => { const t = Tx.parse(V.seen.tx[id]); return t.outputs.length === 5 && t.outputs[1].script.length === 1042 })
+const replicaId = Object.keys(V.seen.tx).find((id) => { const t = Tx.parse(V.seen.tx[id]); return t.outputs.length === 5 && t.outputs[1].script.length === F.FOENXYZ_SCRIPT_BYTES })
 const r2 = await walk(`${replicaId}:2`)
 ok(r2.result === 'not proved' && /is not a foenxyz token/.test(r2.reason), `★ a replication's payment output: ${r2.reason}`)
 const planted = Tx.parse(V.seen.tx[replicaId]); planted.outputs[2] = { value: 1, script: planted.outputs[1].script }

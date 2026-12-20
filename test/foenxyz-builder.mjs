@@ -1,6 +1,6 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
 /**
- * foenxyz's spends, beta 5 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
+ * foenxyz's spends, beta 6 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
  * the token first, the wallet's coins, the covenant's outputs, the spender's own, the change last; the unlock sized for
  * the fee, the frame's digest fitted by counting the first coin's nSequence down, the unlock made over the final
  * transaction, the coins signed last. Every spend is judged by jetmora's SV interpreter (basic/test/spend-sv.php, run as
@@ -38,7 +38,7 @@ const ok = (c, w) => { c ? pass++ : (fail++, console.log(`  ✗ ${w}`)) }
 const skip = (why) => { console.log(`⚪  SKIPPED  [foenxyz spends · ${why}]`); process.exit(0) }
 let V = null
 try { V = JSON.parse(readFileSync(join(HERE, 'foenxyz-vectors.json'), 'utf8')) } catch {}
-if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 5 source>')
+if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 6 source>')
 const JUDGE = resolve(process.argv[2] ?? join(HERE, '..', '..', 'jetmora', 'basic', 'test', 'spend-sv.php'))
 if (!existsSync(JUDGE)) skip(`jetmora's judge is not at ${JUDGE}: node test/foenxyz-builder.mjs <spend-sv.php>`)
 try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not installed, and the judge is PHP') }
@@ -78,7 +78,7 @@ const PREV = sha('the transaction the token sits in')          // as its bytes r
 const PREV_ID = toHex(reversed(PREV))                            // as a txid is displayed
 const BORN = sha('the transaction an egg was replicated in')
 const Z32 = new Uint8Array(32)
-const PLAIN = new Uint8Array(40).fill(63)
+const PLAIN = new Uint8Array(F.FOENXYZ_TRAITS).fill(63)
 const L = T - 2040                                               // a hatch's earliest lock time: the block's time less 34 minutes
 const H = L + 600                                                // when the birds here hatched
 const RECYCLE = H + 1814400
@@ -317,7 +317,7 @@ const built = cases.filter((c) => c.r)
 {
   const refuses = async (o, like) => { const e = await tryIt(() => B.buildFoenxyzSpendTx({ key: HOLDER, funding: [coin()], ...o })); return e instanceof Error && like.test(e.message) }
   const p2pkhToken = { txId: PREV_ID, outputIndex: 0, satoshis: 1, lockBytes: HOLDER.lockingScript() }
-  ok(await refuses({ spend: 'replicate', token: p2pkhToken }, /not a beta 5 token/), 'not a foenxyz token')
+  ok(await refuses({ spend: 'replicate', token: p2pkhToken }, /not a token this wallet reads/), 'not a foenxyz token')
   ok(await refuses({ spend: 'fly', token: tokenOf(egg) }, /no spend called fly/), 'a spend the covenant does not have')
   let phases = 0
   for (const [spend, state] of [['replicate', bird], ['hatch', bird], ['burn', bird], ['price', egg], ['buy', egg], ['advance', egg], ['burst', egg]]) {

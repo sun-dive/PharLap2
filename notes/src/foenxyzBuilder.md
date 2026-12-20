@@ -1,6 +1,6 @@
 # src/foenxyzBuilder.js
 
-foenxyz's spends, beta 5 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
+foenxyz's spends, beta 6 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
 `editionBuilder.js`): the token's input first, then the wallet's coins; the covenant's outputs, the spender's own after
 them, the change last; the unlock sized for the fee; the frame's digest fitted; the unlock made over the final
 transaction; the coins signed last. The token in each output is the one spent, copied, its changed fields written in
@@ -97,9 +97,9 @@ covenant's own as the spender's.
 export function hatchTraits(traits: Uint8Array, header: Uint8Array): Uint8Array
 ```
 
-The phoenix's traits from its egg's and its block's header, as the covenant works them out: the first 20 bytes of
-SHA-256 of the block's hash, their high halves then their low halves, one for each trait; below 5 a step down, from 11
-a step up, none between; never below 0 or above 126.
+The phoenix's traits from its egg's and its block's header, as the covenant works them out: SHA-256 of the block's hash,
+the high halves of its first 20 bytes then their low halves for the first 40 traits, and its 21st byte's high half then
+its low half for the two spare; below 5 a step down, from 11 a step up, none between; never below 0 or above 126.
 
 ## payTo
 

@@ -2434,7 +2434,7 @@ const FOENXYZ = 'foenxyz'
 ```
 
 A foenxyz token's `kind` in the store, and its `collectionId`, so the token backup carries it as it carries any
-token. FX_HATCH_EARLY, FX_ADVANCE_AFTER, FX_BURST_AFTER and FX_STAGES are beta 5's own times (34 minutes, 21 hours,
+token. FX_HATCH_EARLY, FX_ADVANCE_AFTER, FX_BURST_AFTER and FX_STAGES are the covenant's own times (34 minutes, 21 hours,
 21 days) and stages: shown here, enforced only by the covenant.
 
 ## fxClock
@@ -2601,7 +2601,7 @@ a date and time.
 function fxTraitsSvg(traits: Uint8Array): string
 ```
 
-A token's 40 traits as 40 bars, 2 to 16 pixels for a trait of 0 to 126; its label the 40 numbers.
+A token's traits as bars, one each (42), 2 to 16 pixels for a trait of 0 to 126; its label the numbers.
 
 ## fxFacts
 
@@ -2620,7 +2620,7 @@ function foenxyzCardEl(t: StoredToken): HTMLElement
 ```
 
 A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), its walk
-(`fxWalkLine`), its outpoint. A record whose script is not a beta 5 token says so, and nothing else.
+(`fxWalkLine`), its outpoint. A record whose script is not a token this wallet reads says so, and nothing else.
 
 ## foenxyzActionsEl
 

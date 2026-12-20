@@ -16,7 +16,7 @@ import { analyseCosign, cosignTransaction,  } from './cosign.js'
 import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
-import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
+import { parseFoenxyzScript, FOENXYZ_PHASE, FOENXYZ_TRAITS } from './foenxyz.js'
 import { scanIncomingFoenxyz, spendFoenxyz, mintFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
 import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
@@ -3011,7 +3011,8 @@ function fxTraitsSvg(traits) {
     const h = 2 + Math.round(Math.min(126, v) / 126 * 14)
     return `<rect x="${i * 4}" y="${16 - h}" width="3" height="${h}"/>`
   }).join('')
-  return `<svg class="fx-strip" viewBox="0 0 160 16" width="160" height="16" role="img" aria-label="${escapeHtml(Array.from(traits).join(' '))}">${bars}</svg>`
+  const w = 4 * traits.length
+  return `<svg class="fx-strip" viewBox="0 0 ${w} 16" width="${w}" height="16" role="img" aria-label="${escapeHtml(Array.from(traits).join(' '))}">${bars}</svg>`
 }
 
 function fxFacts(t, s) {
@@ -3256,7 +3257,7 @@ async function onFoenxyzMint() {
     const me = k.publicKey()
     const state = {
       phase: FOENXYZ_PHASE.PHOENIX, owner: me, holder: me, price: 0, hatched, advanced: hatched, stage: 0, generation: 1,
-      born: new Uint8Array(32), traits: new Uint8Array(40).fill(63),
+      born: new Uint8Array(32), traits: new Uint8Array(FOENXYZ_TRAITS).fill(63),
     }
     const r = await mintFoenxyz(provider, k, {
       state,

@@ -1,7 +1,7 @@
 # src/foenxyz.js
 
-foenxyz eggs and birds, beta 5 of their covenant: one script with a phase field, 1 an egg and 2 a phoenix, its state
-in ten fields pushed at the front of the script, each at its own fixed width, and after them the same 869 bytes of
+foenxyz eggs and birds, beta 6 of their covenant: one script with a phase field, 1 an egg and 2 a phoenix, its state
+in ten fields pushed at the front of the script, each at its own fixed width, and after them the same 888 bytes of
 code for every token. A token's fees are not fixed (a bird's holder sets its eggs' fees at the burst, and a bird's
 price at will), but they are fields, not code, so the code stays the same; a BRC-226 edition's fees are written into
 its code, which is why its code varies. Tokens are handled as Phar Lap 2 handles BRC-226's: a spend's token is the
@@ -20,7 +20,7 @@ A beta is not the final covenant: the final one never changes, so it follows bet
 const CODE: Uint8Array
 ```
 
-Beta 5's code, the 869 bytes after its fields. Its SHA-256 is recorded in the vectors and checked by the test.
+Beta 6's code, the 888 bytes after its fields. Its SHA-256 is recorded in the vectors and checked by the test.
 
 ## SLOTS
 
@@ -29,7 +29,8 @@ const SLOTS: [name: string, width: number, kind: 'bytes' | 'number'][]
 ```
 
 The covenant's fields, in the order its DIM line declares them, each with its width in bytes. Each is pushed with a
-push opcode equal to its width, so the fields take 173 bytes and the code starts at byte 173.
+push opcode equal to its width, so the fields take 175 bytes and the code starts at byte 175. `traits` is 42 bytes: 40,
+and two spare whose meaning is yet to be chosen.
 
 ## SHARED
 
@@ -68,7 +69,8 @@ export const FOENXYZ_PHASE = { EGG: 1, PHOENIX: 2 }
 export const FOENXYZ_SCRIPT_BYTES: number
 ```
 
-A beta 5 token's locking script length: 1,042 bytes.
+A beta 6 token's locking script length: 1,063 bytes. `FOENXYZ_FIELDS_BYTES` is its fields' 175, `FOENXYZ_TRAITS` its
+traits' 42, so nothing else in the wallet writes either number by hand.
 
 ## nameOf
 
@@ -103,7 +105,7 @@ export function foenxyzScript(state: FoenxyzState): Uint8Array
 
 A token's locking script, from its state by the design's names: `phase`, `owner`, `holder`, `born`, `generation`,
 `traits`, `stage`, and for an egg `fee`, `reward`, `laid`, for a phoenix `price`, `advanced`, `hatched`. Keys are
-whole 33-byte public keys, `born` a 32-byte transaction id as the covenant keeps it, `traits` 40 bytes, each trait 0
+whole 33-byte public keys, `born` a 32-byte transaction id as the covenant keeps it, `traits` 42 bytes, each trait 0
 to 126. Throws when a field is the wrong length or a number does not fit. Used to write the first egg, where no
 token is spent; every later token is withFoenxyzFields.
 
@@ -113,8 +115,8 @@ token is spent; every later token is withFoenxyzFields.
 export function parseFoenxyzScript(script: Uint8Array): FoenxyzState | null
 ```
 
-A token's state by the design's names, or null when the script is not a beta 5 foenxyz token: every field pushed at
-its own width, the 869 code bytes exactly, and a phase of 1 or 2. Anyone can write an output with this script and
+A token's state by the design's names, or null when the script is not a foenxyz token of this covenant: every field
+pushed at its own width, the 888 code bytes exactly, and a phase of 1 or 2. Anyone can write an output with this script and
 any state; reading it says what it holds, not that it is genuine. That is the walk's, back to the first egg.
 
 ## withFoenxyzFields
@@ -127,5 +129,5 @@ A spend's token, as Phar Lap 2 writes BRC-226's (swapEditionOwner): the token be
 written in its place by the design's names (a replication's new egg: `holder` and `born`; a hatch: `phase`,
 `traits`, `hatched`, `price`, `advanced`, `stage`), every other byte the spent token's own. It is the output the
 covenant works out for itself when the spend is judged, and must match it byte for byte. Throws when the script is
-not a beta 5 token, a name is not a field, two fields sharing one place are both changed, a value does not fit, or
+not a token this wallet reads, a name is not a field, two fields sharing one place are both changed, a value does not fit, or
 the result would not read back as a token.

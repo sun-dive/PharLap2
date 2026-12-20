@@ -82,8 +82,10 @@ export function unlockFoenxyzSpend(tx, { lockBytes, satoshis, inputs, covenantOu
 
 export function hatchTraits(traits, header) {
   if (header.length !== 80) throw new Error('foenxyz: a block header is 80 bytes')
-  const dice = sha256(dsha256(Uint8Array.from(header))).slice(0, 20)
-  const halves = [...Array.from(dice, (b) => b >> 4), ...Array.from(dice, (b) => b & 15)]
+  const dice = sha256(dsha256(Uint8Array.from(header)))
+  const first = dice.subarray(0, 20)
+  const halves = [...Array.from(first, (b) => b >> 4), ...Array.from(first, (b) => b & 15)]
+  for (let k = 20; halves.length < traits.length; k++) halves.push(dice[k] >> 4, dice[k] & 15)
   return Uint8Array.from(traits, (t, i) => {
     if (t > 126) throw new Error('foenxyz: a trait is 0 to 126')
     return Math.max(0, Math.min(126, t + (halves[i] < 5 ? -1 : halves[i] < 11 ? 0 : 1)))
@@ -132,7 +134,7 @@ export async function buildFoenxyzSpendTx(opts) {
   const bond = opts.token.satoshis
   const lockBytes = Uint8Array.from(opts.token.lockBytes)
   const s = parseFoenxyzScript(lockBytes)
-  if (s == null) throw new Error('foenxyz: not a beta 5 token')
+  if (s == null) throw new Error('foenxyz: not a token this wallet reads')
   if (kind.phase != null && s.phase !== kind.phase) throw new Error(`foenxyz: a ${opts.spend} spends ${kind.phase === EGG ? 'an egg' : 'a phoenix'}`)
   const txid = txidToWire(opts.token.txId)
   const t = {
@@ -199,7 +201,7 @@ async function sendFromWallet(provider, params, pays, build, spent = []) {
 
 export async function spendFoenxyz(provider, key, params) {
   const s = parseFoenxyzScript(Uint8Array.from(params.token.lockBytes))
-  if (s == null) throw new Error('foenxyz: not a beta 5 token')
+  if (s == null) throw new Error('foenxyz: not a token this wallet reads')
   const pays = params.spend === 'replicate' ? params.token.satoshis + (s.fee ?? 0) + (s.reward ?? 0)
     : params.spend === 'buy' ? (s.price ?? 0)
     : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS : 0

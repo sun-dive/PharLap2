@@ -210,8 +210,8 @@ try {
   const mine = Uint8Array.from(Buffer.from(pubKeyHex, 'hex'))
   let walletKey = mine
   const owner = Signer.fromPrivateKey(new Uint8Array(32).fill(21)).publicKey()
-  const plain = new Uint8Array(40).fill(63)
-  const bred = Uint8Array.from({ length: 40 }, (_, i) => [40, 63, 90, 126, 0][i % 5])
+  const plain = new Uint8Array(F.FOENXYZ_TRAITS).fill(63)
+  const bred = Uint8Array.from({ length: F.FOENXYZ_TRAITS }, (_, i) => [40, 63, 90, 126, 0][i % 5])
   const egg = (o, mine = walletKey) => ({ phase: 1, owner, holder: mine, fee: 1, reward: 1, traits: plain, generation: 1, born: new Uint8Array(32), laid: MTP - 86400, stage: 0, ...o })
   const bird = (o, mine = walletKey) => ({ phase: 2, owner, holder: mine, price: 0, traits: bred, generation: 2, born: Buffer.from(sha('born'), 'hex'), hatched: MTP - 5 * 86400, advanced: MTP - 3600, stage: 3, ...o })
   let added = 0
@@ -252,7 +252,7 @@ try {
      e1.lines[1] === 'hatches about 20 minutes after its block is mined', `an egg not yet mined: ${JSON.stringify(e1.lines)}`)
   ok(e2.lines[0] === 'replicate: 700 sats to the owner, 300 sats to the holder' && e2.lines[1] === 'ready to hatch', `an egg whose block is past: ${JSON.stringify(e2.lines)}`)
   ok(/^hatches in about (19|20|21) min$/.test(e3.lines[1] ?? ''), `an egg whose hatch opens in 20 minutes, by the network's clock: ${e3.lines[1]}`)
-  ok(e1.lines[2]?.startsWith("parent's traits") && c.filter(x => x.title !== 'foenxyz').every(x => x.bars === 40), "an egg shows its parent's traits; every card a strip of 40")
+  ok(e1.lines[2]?.startsWith("parent's traits") && c.filter(x => x.title !== 'foenxyz').every(x => x.bars === F.FOENXYZ_TRAITS), `an egg shows its parent's traits; every card a strip of ${F.FOENXYZ_TRAITS}`)
   const b1 = card('a young phoenix'), b2 = card('a phoenix for sale, ready'), b3 = card('a phoenix fully grown')
   ok(b1.thumb === '🔥' && b1.title === 'Phoenix · generation 2 · stage 3 of 21' && b1.lines[0] === 'not for sale' &&
      /^next advance from about /.test(b1.lines[1]) && /^bursts from about /.test(b1.lines[2]) && b1.lines[3]?.startsWith('traits'), `a young phoenix: ${JSON.stringify(b1.lines)}`)
@@ -437,7 +437,7 @@ try {
 
   const hatched = await spendVia(E2.txId, 0, 'hatch', [{ accept: true }])
   const h = hatched.tx && stateOf(hatched.tx, 0)
-  ok(h?.phase === 2 && toHex(h.traits) === toHex(B.hatchTraits(new Uint8Array(40).fill(63), HEADER)) && h.hatched === MTP - 1 && toHex(h.born) === toHex(Buffer.from(birth, 'hex').reverse()) &&
+  ok(h?.phase === 2 && toHex(h.traits) === toHex(B.hatchTraits(new Uint8Array(F.FOENXYZ_TRAITS).fill(63), HEADER)) && h.hatched === MTP - 1 && toHex(h.born) === toHex(Buffer.from(birth, 'hex').reverse()) &&
      hatched.tx.locktime === MTP - 1 && /^✅ Hatched/.test(hatched.status),
      `★★ Hatch: its block's real header read from BananaBlocks, its traits that header's dice, hatched at the network's time (${hatched.status})`)
   ok(await until(`/Phoenix · generation 1 · stage 0 of 21/.test(${cardOf(hatched.id)}?.textContent ?? '')`), 'its card is a phoenix now')
@@ -520,7 +520,9 @@ try {
   console.log('10 · each card traced back to the first egg, through the wallet')
   let V = null
   try { V = JSON.parse(readFileSync(join(ROOT, 'test', 'foenxyz-walk-vectors.json'), 'utf8')) } catch { V = null }
+  const ofThisBeta = (rec) => { const [g, k] = rec.genesis.split(':'); return F.parseFoenxyzScript(Tx.parse(rec.seen.tx[g]).outputs[Number(k)].script) != null }
   if (V == null) console.log('⚪  NOT WALKED  [the cards\' walk: test/foenxyz-walk-vectors.json is not here (node tools/gen-foenxyz-walk-vectors.mjs <txid:vout> …)]')
+  else if (!ofThisBeta(V)) console.log('⚪  NOT WALKED  [the cards\' walk: the recorded walk is of another beta\'s tokens; record a life of this one (node tools/gen-foenxyz-walk-vectors.mjs <txid:vout> …)]')
   else {
     const txOf = (txId) => Tx.parse(V.seen.tx[txId])
     const [hatchedOne, secondEgg] = V.walks.map(w => w.outpoint)
@@ -544,7 +546,7 @@ try {
     const phoenix = real(hatchedOne), newEgg = real(secondEgg)
     const replicated = txOf(UNMINED).inputs[0]
     const moved = real(`${toHex(Uint8Array.from(replicated.txid).reverse())}:${replicated.vout}`)
-    const replicaId = Object.keys(V.seen.tx).find((txId) => { const t = txOf(txId); return t.outputs.length === 5 && t.outputs[1].script.length === 1042 })
+    const replicaId = Object.keys(V.seen.tx).find((txId) => { const t = txOf(txId); return t.outputs.length === 5 && t.outputs[1].script.length === F.FOENXYZ_SCRIPT_BYTES })
     const planted = txOf(replicaId); planted.outputs[2] = { value: 1, script: planted.outputs[1].script }
     const forged = { ...real(`${replicaId}:1`), txId: planted.txid(), outputIndex: 2 }
     raw.set(forged.txId, planted.hex())
