@@ -1,6 +1,6 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
 /**
- * foenxyz's spends, beta 7 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
+ * foenxyz's spends, beta 8 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (src/foenxyzBuilder.js):
  * the token first, the wallet's coins, the covenant's outputs, the spender's own, the change last; the unlock sized for
  * the fee, the frame's digest fitted by counting the first coin's nSequence down, the unlock made over the final
  * transaction, the coins signed last. Every spend is judged by jetmora's SV interpreter (basic/test/spend-sv.php, run as
@@ -38,7 +38,7 @@ const ok = (c, w) => { c ? pass++ : (fail++, console.log(`  ✗ ${w}`)) }
 const skip = (why) => { console.log(`⚪  SKIPPED  [foenxyz spends · ${why}]`); process.exit(0) }
 let V = null
 try { V = JSON.parse(readFileSync(join(HERE, 'foenxyz-vectors.json'), 'utf8')) } catch {}
-if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 7 source>')
+if (V?.unlocks == null) skip('vectors not present locally: node tools/gen-foenxyz-vectors.mjs <compiler> <beta 8 source>')
 const JUDGE = resolve(process.argv[2] ?? join(HERE, '..', '..', 'jetmora', 'basic', 'test', 'spend-sv.php'))
 if (!existsSync(JUDGE)) skip(`jetmora's judge is not at ${JUDGE}: node test/foenxyz-builder.mjs <spend-sv.php>`)
 try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not installed, and the judge is PHP') }
@@ -204,14 +204,17 @@ refused('advance', 'advance: by a stranger', adv, (t) => { t.signer = STRANGER }
 refused('advance', 'advance: two stages at once', adv, (t) => withOut(t, 0, { stage: 2 }))
 refused('advance', 'advance an egg', adv, (t) => asToken(t, egg, [[0, { stage: 1, reward: H + 75600 }]]))
 
-// burst (8): its holder, not before 21 days after the hatch: an egg, the holder its owner, the fees it sets
+// burst (8): its holder, once fully grown and not before its last advance: an egg, the holder its owner, the fees it sets
+const grown = { ...bird, stage: 21, advanced: H + 21 * 75600 }
 const BURST = { lockTime: RECYCLE, newFee: 700, newReward: 300 }
-const burst = await build('burst', bird, HOLDER, BURST)
-accepted('burst', 'burst, 21 days after the hatch', burst)
+const burst = await build('burst', grown, HOLDER, BURST)
+accepted('burst', 'burst, fully grown', burst)
 accepted('burst', 'burst a phoenix grown to stage 21 and for sale', await build('burst', { ...forSale, stage: 21, advanced: H + 21 * 75600 }, HOLDER, BURST))
-refusedAsBuilt('burst', 'burst: one second early', await build('burst', bird, HOLDER, { ...BURST, lockTime: RECYCLE - 1 }))
-refusedAsBuilt('burst', 'burst: a fee of 0', await build('burst', bird, HOLDER, { ...BURST, newFee: 0 }))
-refusedAsBuilt('burst', 'burst: a reward of 0', await build('burst', bird, HOLDER, { ...BURST, newReward: 0 }))
+accepted('burst', 'burst at its last advance, 18 days from its hatch', await build('burst', grown, HOLDER, { ...BURST, lockTime: grown.advanced }))
+refusedAsBuilt('burst', 'burst: one second before its last advance', await build('burst', grown, HOLDER, { ...BURST, lockTime: grown.advanced - 1 }))
+refusedAsBuilt('burst', 'burst: at stage 20', await build('burst', { ...grown, stage: 20 }, HOLDER, BURST))
+refusedAsBuilt('burst', 'burst: a fee of 0', await build('burst', grown, HOLDER, { ...BURST, newFee: 0 }))
+refusedAsBuilt('burst', 'burst: a reward of 0', await build('burst', grown, HOLDER, { ...BURST, newReward: 0 }))
 refused('burst', 'burst: by a stranger', burst, (t) => { t.signer = STRANGER })
 refused('burst', "burst: the egg's traits changed", burst, (t) => withOut(t, 0, { traits: PLAIN }))
 refused('burst', 'burst: the generation kept', burst, (t) => withOut(t, 0, { generation: 1 }))
@@ -241,7 +244,9 @@ const lh = await live('hatch', C, { header: HEADER, lockTime: L })
 const lp = await live('price', C, { newPrice: 5000 })
 const lb = await live('buy', D)
 const la = await live('advance', D, { lockTime: L + 75600 })
-const ls = await live('burst', D, { lockTime: L + 1814400, newFee: 700, newReward: 300 })
+let lg = la
+for (let stage = 2; stage <= 21; stage++) lg = await live('advance', D, { lockTime: L + stage * 75600 })
+const ls = await live('burst', D, { lockTime: L + 21 * 75600, newFee: 700, newReward: 300 })
 const le = await live('replicate', E, {}, 1)
 const lx = await live('burn', E)
 for (const r of life) cases.push({ kind: 'life', name: `the life: ${r.spend}`, want: true, r, tx: r.tx, lock: r.token.lockBytes, bond: r.token.satoshis })
@@ -313,8 +318,8 @@ const built = cases.filter((c) => c.r)
   ok(same(read(lt, 0).born, wire(lr)) && same(read(lt, 0).holder, pub(C)), "given to C: its born written the first time it moves, the replication's transaction")
   ok(same(read(lh, 0).born, wire(lr)) && read(lh, 0).phase === 2, "hatched by C: born stays the replication's")
   ok(read(lp, 0).price === 5000 && same(read(lb, 0).holder, pub(D)) && lb.tx.outputs[1].value === 5000 && same(lb.tx.outputs[1].script, C.lockingScript()), 'priced at 5,000 by C, bought by D: the price to C')
-  ok(read(la, 0).stage === 1 && read(ls, 0).phase === 1 && same(read(ls, 0).owner, pub(D)) && read(ls, 0).generation === 2 && ls.tx.outputs[0].value === 2,
-     'advanced by D, burst into an egg D owns, generation 2, holding 2 sats')
+  ok(read(la, 0).stage === 1 && read(lg, 0).stage === 21 && read(ls, 0).phase === 1 && same(read(ls, 0).owner, pub(D)) && read(ls, 0).generation === 2 &&
+     ls.tx.outputs[0].value === 2, 'advanced by D 21 times, 21 hours apart, to stage 21; burst into an egg D owns, generation 2, holding 2 sats')
   ok(le.tx.outputs[0].value === 2 && le.tx.outputs[1].value === 2, "D's egg and E's replica of it each hold 2 sats, their generation")
   ok(same(read(le, 1).holder, pub(E)) && le.tx.outputs[2].value === 700 && same(le.tx.outputs[2].script, D.lockingScript()) && le.tx.outputs[3].value === 300,
      "D's egg replicated by E: the fee and the reward D set, to D")
@@ -390,7 +395,7 @@ const built = cases.filter((c) => c.r)
   const asks = [
     ['replicate', egg, BUYER, {}], ['transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER) }], ['hatch', toHatch, HOLDER, { header: HEADER, lockTime: L }],
     ['burn', egg, HOLDER, {}], ['price', bird, HOLDER, { newPrice: 5000 }], ['buy', forSale, BUYER, {}],
-    ['advance', bird, HOLDER, { lockTime: H + 75600 }], ['burst', bird, HOLDER, BURST],
+    ['advance', bird, HOLDER, { lockTime: H + 75600 }], ['burst', grown, HOLDER, BURST],
   ]
   const done = []
   for (const [spend, state, key, o] of asks) {

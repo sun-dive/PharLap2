@@ -1,6 +1,6 @@
 # src/foenxyzBuilder.js
 
-foenxyz's spends, beta 7 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
+foenxyz's spends, beta 8 of their covenant, built as Phar Lap 2 builds a BRC-226 replication (`buildReplicateTx`,
 `editionBuilder.js`): the token's input first, then the wallet's coins; the covenant's outputs, the spender's own after
 them, the change last; the unlock sized for the fee; the frame's digest fitted; the unlock made over the final
 transaction; the coins signed last. The token in each output is the one spent, copied, its changed fields written in

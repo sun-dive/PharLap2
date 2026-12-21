@@ -255,9 +255,10 @@ try {
   ok(e1.lines[2]?.startsWith("parent's traits") && c.filter(x => x.title !== 'foenxyz').every(x => x.bars === F.FOENXYZ_TRAITS), `an egg shows its parent's traits; every card a strip of ${F.FOENXYZ_TRAITS}`)
   const b1 = card('a young phoenix'), b2 = card('a phoenix for sale, ready'), b3 = card('a phoenix fully grown')
   ok(b1.thumb === '🔥' && b1.title === 'Phoenix · generation 2 · stage 3 of 21' && b1.lines[0] === 'not for sale' &&
-     /^next advance from about /.test(b1.lines[1]) && /^bursts from about /.test(b1.lines[2]) && b1.lines[3]?.startsWith('traits'), `a young phoenix: ${JSON.stringify(b1.lines)}`)
-  ok(b2.lines[0] === 'for sale at 5,000 sats' && b2.lines[1] === 'ready to advance' && b2.lines[2] === 'ready to burst', `a phoenix whose spends are open: ${JSON.stringify(b2.lines)}`)
-  ok(b3.lines[1] === 'fully grown', `a phoenix at stage 21: ${JSON.stringify(b3.lines)}`)
+     /^next advance from about /.test(b1.lines[1]) && b1.lines[2] === 'bursts once fully grown' && b1.lines[3]?.startsWith('traits'), `a young phoenix: ${JSON.stringify(b1.lines)}`)
+  ok(b2.lines[0] === 'for sale at 5,000 sats' && b2.lines[1] === 'ready to advance' && b2.lines[2] === 'bursts once fully grown',
+     `a phoenix at stage 20, its hatch 22 days back: ready to advance, not to burst: ${JSON.stringify(b2.lines)}`)
+  ok(b3.lines[1] === 'fully grown' && b3.lines[2] === 'ready to burst', `a phoenix at stage 21, its hatch 5 days back: ready to burst: ${JSON.stringify(b3.lines)}`)
   const bad = card('not a foenxyz script')
   ok(bad.title === 'foenxyz' && bad.lines[0] === 'Its script is not one this wallet reads.' && bad.bars === 0, 'a record whose script is not a token says so, and nothing else')
   const strips = await ev("[...document.querySelectorAll('#tokens .fx-token')].map(k => [...k.querySelectorAll('.fx-strip rect')].map(r => Number(r.getAttribute('height'))).join(' '))")
@@ -385,8 +386,8 @@ try {
   const buttonsOf = (txId, i = 0) => ev(`[...(${cardOf(txId, i)}?.querySelectorAll('button[data-spend]') ?? [])].map(b => b.dataset.spend).join(' ')`)
   ok(await until(`${cardOf(E2.txId)}?.querySelector('button[data-spend="hatch"]') != null`, 15000), 'the egg whose block is past shows Hatch, once its block is read')
   const shown = [await buttonsOf(P.txId), await buttonsOf(E1.txId), await buttonsOf(E2.txId)]
-  ok(shown.join(' | ') === 'transfer price advance burst | replicate transfer burn | replicate transfer hatch burn',
-     `★ each card shows the spends it can send now (an egg not yet mined, no Hatch): ${shown.join(' | ')}`)
+  ok(shown.join(' | ') === 'transfer price advance | replicate transfer burn | replicate transfer hatch burn',
+     `★ each card shows the spends it can send now (a phoenix not yet grown, no Burst; an egg not yet mined, no Hatch): ${shown.join(' | ')}`)
 
   const scripts = new Map([[`${P.txId}:0`, P.lockHex], [`${E1.txId}:0`, E1.lockHex], [`${E2.txId}:0`, E2.lockHex]])
   const values = new Map([[`${COIN.tx_hash}:0`, COIN.value]])
@@ -486,11 +487,11 @@ try {
   const minted = await viaPanel('btnFxMint', [{ accept: true }])
   const m0 = minted.tx && F.parseFoenxyzScript(minted.tx.outputs[0].script)
   ok(m0?.phase === 2 && toHex(m0.owner) === toHex(walletKey) && toHex(m0.holder) === toHex(walletKey) && m0.traits.every(v => v === 63) && m0.generation === 1 &&
-     m0.hatched === MTP - 1 - 1814400 && m0.advanced === m0.hatched && m0.price === 0 && m0.stage === 0 && minted.tx.outputs[0].value === 1 && /^✅ Minted a first phoenix/.test(minted.status),
-     `★ Mint: a plain phoenix of generation 1 for this wallet, a 1-sat bond, its hatch 21 days back by the network's clock (${minted.status})`)
+     m0.advanced === MTP - 1 && m0.hatched === m0.advanced - 21 * 75600 && m0.price === 0 && m0.stage === 21 && minted.tx.outputs[0].value === 1 && /^✅ Minted a first phoenix/.test(minted.status),
+     `★ Mint: a plain phoenix of generation 1 for this wallet, fully grown, a 1-sat bond, last advanced at the network's time, hatched 21 advances before (${minted.status})`)
   ok(await ev(`document.querySelector('#status .copyid')?.dataset.full`) === minted.id, "the mint's Tx is click-to-copy too")
   await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
-  ok(await until(`${cardOf(minted.id)} != null`) && await buttonsOf(minted.id) === 'transfer price advance burst', 'it shows in My NFTs, ready to burst at once')
+  ok(await until(`${cardOf(minted.id)} != null`) && await buttonsOf(minted.id) === 'transfer price burst', 'it shows in My NFTs, fully grown, ready to burst at once')
 
   const nonsense = await viaPanel('btnFxReplicate', [], 'not an outpoint')
   ok(/^Enter the egg's outpoint/.test(nonsense.status) && nonsense.tx == null, `nonsense refused: ${nonsense.status}`)

@@ -1,6 +1,6 @@
 # src/foenxyz.js
 
-foenxyz eggs and birds, beta 7 of their covenant: one script with a phase field, 1 an egg and 2 a phoenix, its state
+foenxyz eggs and birds, beta 8 of their covenant: one script with a phase field, 1 an egg and 2 a phoenix, its state
 in ten fields pushed at the front of the script, each at its own fixed width, and after them the same 854 bytes of
 code for every token. A token's fees are not fixed (a bird's holder sets its eggs' fees at the burst, and a bird's
 price at will), but they are fields, not code, so the code stays the same; a BRC-226 edition's fees are written into
@@ -20,7 +20,7 @@ A beta is not the final covenant: the final one never changes, so it follows bet
 const CODE: Uint8Array
 ```
 
-Beta 7's code, the 854 bytes after its fields. Its SHA-256 is recorded in the vectors and checked by the test.
+Beta 8's code, the 854 bytes after its fields. Its SHA-256 is recorded in the vectors and checked by the test.
 
 ## SLOTS
 
@@ -69,7 +69,7 @@ export const FOENXYZ_PHASE = { EGG: 1, PHOENIX: 2 }
 export const FOENXYZ_SCRIPT_BYTES: number
 ```
 
-A beta 7 token's locking script length: 1,029 bytes. `FOENXYZ_FIELDS_BYTES` is its fields' 175, `FOENXYZ_TRAITS` its
+A beta 8 token's locking script length: 1,029 bytes. `FOENXYZ_FIELDS_BYTES` is its fields' 175, `FOENXYZ_TRAITS` its
 traits' 42, so nothing else in the wallet writes either number by hand.
 
 ## FOENXYZ_INPUTS
@@ -89,7 +89,7 @@ export const FOENXYZ_UNLOCK_PUSHES: number
 ```
 
 How many items a token input's unlock pushes, bottom first: the signature (empty for a spend anyone may make), each
-input, the spender's outputs, the preimage. Beta 7's nine.
+input, the spender's outputs, the preimage. Beta 8's nine.
 
 ## foenxyzUnlockPush
 

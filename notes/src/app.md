@@ -2434,8 +2434,8 @@ const FOENXYZ = 'foenxyz'
 ```
 
 A foenxyz token's `kind` in the store, and its `collectionId`, so the token backup carries it as it carries any
-token. FX_HATCH_EARLY, FX_ADVANCE_AFTER, FX_BURST_AFTER and FX_STAGES are the covenant's own times (34 minutes, 21 hours,
-21 days) and stages: shown here, enforced only by the covenant.
+token. FX_HATCH_EARLY, FX_ADVANCE_AFTER and FX_STAGES are the covenant's own times (34 minutes, 21 hours) and stages:
+shown here, enforced only by the covenant.
 
 ## fxClock
 
@@ -2611,7 +2611,7 @@ function fxFacts(t: StoredToken, s: FoenxyzState): { title: string; lines: strin
 
 What a card says. An egg: its generation, what a replica pays its owner and its holder, and when it hatches (34
 minutes before its block's time, by the network's clock). A phoenix: its generation and stage, its price, its next
-advance (21 hours after the last, to stage 21) and its burst (21 days after its hatch).
+advance (21 hours after the last, to stage 21) and its burst (once fully grown, not before its last advance).
 
 ## foenxyzCardEl
 
@@ -2631,7 +2631,7 @@ function foenxyzActionsEl(t: StoredToken, s: FoenxyzState): HTMLElement
 A card's buttons, only those that can be sent now. An egg: Replicate, which anyone may; and for
 the egg's holder, Transfer, Hatch once its block is mined and the network's time has reached the block's less 34
 minutes, and Burn. A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
-the last, Burst once 21 days have passed since its hatch, and Share while it is for sale (it copies the phoenix's buy
+the last, Burst once fully grown (stage 21), the network's time past its last advance, and Share while it is for sale (it copies the phoenix's buy
 link, `fxBuyLink`). A phoenix for sale that someone else holds: Buy. None in a watch-only wallet.
 
 ## fxBuyLink
@@ -2693,9 +2693,9 @@ async function onFoenxyzMint(): Promise<void>
 ```
 
 ⚙ Advanced, 🔥 foenxyz test: a first phoenix for testing on mainnet, as the build plan's life starts ("A first phoenix →
-it bursts → a second wallet replicates the egg → the holder hatches"). Plain (every trait 63), generation 1, this
-wallet its owner and holder, a 1-sat bond; its hatch and last advance dated 21 days back by the network's clock (less a
-second), so it can burst at once.
+it bursts → a second wallet replicates the egg → the holder hatches"). Plain (every trait 63), generation 1, fully
+grown (stage 21), this wallet its owner and holder, a 1-sat bond; its last advance at the network's time less a
+second and its hatch 21 advances of 21 hours before, so it can burst at once.
 
 ## onFoenxyzReplicateOutpoint
 

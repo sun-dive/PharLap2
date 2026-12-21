@@ -2836,7 +2836,6 @@ function renderTokens(skipWarm = false) {
 const FOENXYZ = 'foenxyz'
 const FX_HATCH_EARLY = 2040
 const FX_ADVANCE_AFTER = 75600
-const FX_BURST_AFTER = 1814400
 const FX_STAGES = 21
 let fxClock = { mtp: null, lag: 3600, at: 0 }
 const fxBirthTimes = new Map()
@@ -3028,7 +3027,8 @@ function fxFacts(t, s) {
   }
   const advance = s.stage >= FX_STAGES ? 'fully grown'
     : (fxWhen(s.advanced + FX_ADVANCE_AFTER) == null ? 'ready to advance' : `next advance ${fxWhen(s.advanced + FX_ADVANCE_AFTER)}`)
-  const burst = fxWhen(s.hatched + FX_BURST_AFTER) == null ? 'ready to burst' : `bursts ${fxWhen(s.hatched + FX_BURST_AFTER)}`
+  const burst = s.stage < FX_STAGES ? 'bursts once fully grown'
+    : (fxWhen(s.advanced) == null ? 'ready to burst' : `bursts ${fxWhen(s.advanced)}`)
   return {
     title: `Phoenix · generation ${s.generation} · stage ${s.stage} of ${FX_STAGES}`,
     lines: [s.price > 0 ? `for sale at ${sats(s.price)}` : 'not for sale', advance, burst],
@@ -3084,7 +3084,7 @@ function foenxyzActionsEl(t, s) {
     button('Transfer', 'transfer')
     button('Price', 'price')
     if (s.stage < FX_STAGES && fxWhen(s.advanced + FX_ADVANCE_AFTER) == null) button('Advance', 'advance')
-    if (fxWhen(s.hatched + FX_BURST_AFTER) == null) button('Burst', 'burst')
+    if (s.stage >= FX_STAGES && fxWhen(s.advanced) == null) button('Burst', 'burst')
     if (s.price > 0) {
       const share = document.createElement('button')
       share.textContent = 'Share'
@@ -3215,7 +3215,7 @@ async function onFoenxyzSpend(t, spend) {
         if (params.lockTime < opens) { notYet(opens, 'advances'); return }
         ask = `Advance this phoenix to stage ${s.stage + 1} of ${FX_STAGES}?\n\nThis spends {total} sats from your wallet, the network fee.`
       } else {
-        const opens = s.hatched + FX_BURST_AFTER
+        const opens = s.advanced
         if (params.lockTime < opens) { notYet(opens, 'bursts'); return }
         const fee = fxAskSats('The fee each replica of its egg pays you, its owner, in sats (at least 1):', '1')
         if (fee == null) return
@@ -3253,10 +3253,11 @@ async function onFoenxyzMint() {
   setStatus("Reading the network's time…")
   try {
     const mtp = await provider.getMedianTime()
-    const hatched = mtp - 1 - FX_BURST_AFTER
+    const advanced = mtp - 1
+    const hatched = advanced - FX_STAGES * FX_ADVANCE_AFTER
     const me = k.publicKey()
     const state = {
-      phase: FOENXYZ_PHASE.PHOENIX, owner: me, holder: me, price: 0, hatched, advanced: hatched, stage: 0, generation: 1,
+      phase: FOENXYZ_PHASE.PHOENIX, owner: me, holder: me, price: 0, hatched, advanced, stage: FX_STAGES, generation: 1,
       born: new Uint8Array(32), traits: new Uint8Array(FOENXYZ_TRAITS).fill(63),
     }
     const r = await mintFoenxyz(provider, k, {
