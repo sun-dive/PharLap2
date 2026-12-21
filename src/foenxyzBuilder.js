@@ -207,11 +207,6 @@ export async function spendFoenxyz(provider, key, params) {
     [{ txId: params.token.txId, outputIndex: params.token.outputIndex }])
 }
 
-export async function mintFoenxyz(provider, key, params) {
-  return sendFromWallet(provider, params, params.satoshis ?? PHARLAP_OUTPUT_SATS,
-    (funding, feePerKb) => buildFoenxyzMintTx({ ...params, key, funding, feePerKb }))
-}
-
 export async function buildFoenxyzMintTx(opts) {
   const satoshis = opts.satoshis ?? PHARLAP_OUTPUT_SATS
   if (!Number.isSafeInteger(satoshis) || satoshis < 1) throw new Error(`foenxyz: a token holds at least 1 sat, not ${satoshis}`)

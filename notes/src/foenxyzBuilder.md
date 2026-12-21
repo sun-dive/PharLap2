@@ -156,21 +156,14 @@ export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, t
 A spend sent from the wallet (`sendFromWallet`), paying out what it pays: a replica's fee, reward and bond, a buy's
 price, a transfer's 1-sat notice, a burst's one sat more for its egg's bond; the token it spends recorded as spent.
 
-## mintFoenxyz
-
-```ts
-export async function mintFoenxyz(provider, key, params): Promise<{ tx, txId, tokenVouts, changeVout }>
-```
-
-A first token sent from the wallet (`sendFromWallet`), its bond paid out: `buildFoenxyzMintTx`'s transaction.
-
 ## buildFoenxyzMintTx
 
 ```ts
 export async function buildFoenxyzMintTx(opts): Promise<{ tx, txId, tokenVouts, changeVout }>
 ```
 
-The first egg: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the wallet's coins.
+A first token: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the coins given. The
+wallet offers no mint; the tests make their first tokens with it.
 
 ## scriptHashOf
 

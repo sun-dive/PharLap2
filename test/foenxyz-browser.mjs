@@ -467,7 +467,7 @@ try {
     ok(sentTxs.length === 7 && v.every(x => x.ok), `★★★ all ${sentTxs.length} transactions the page broadcast, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted${v.some(x => !x.ok) ? ` (${v.map((x, k) => x.ok ? '' : `${k}: ${x.error}`).filter(Boolean).join('; ')})` : ''}`)
   }
 
-  console.log('9 · ⚙ Advanced, foenxyz test: a first phoenix minted, an egg replicated by its outpoint')
+  console.log('9 · ⚙ Advanced, foenxyz: no mint; an egg replicated by its outpoint')
   const valueOf = (key) => {
     if (key === `${COIN.tx_hash}:0`) return COIN.value
     for (const b of broadcasts) { const t = Tx.parse(b.hex); const [id, k] = key.split(':'); if (t.txid() === id) return t.outputs[Number(k)]?.value }
@@ -484,35 +484,19 @@ try {
     const hex = broadcasts[broadcasts.length - 1].hex, tx = Tx.parse(hex)
     return { status, hex, tx, id: tx.txid() }
   }
-  const minted = await viaPanel('btnFxMint', [{ accept: true }])
-  const m0 = minted.tx && F.parseFoenxyzScript(minted.tx.outputs[0].script)
-  ok(m0?.phase === 2 && toHex(m0.owner) === toHex(walletKey) && toHex(m0.holder) === toHex(walletKey) && m0.traits.every(v => v === 63) && m0.generation === 1 &&
-     m0.advanced === MTP - 1 && m0.hatched === m0.advanced - 21 * 75600 && m0.price === 0 && m0.stage === 21 && minted.tx.outputs[0].value === 1 && /^✅ Minted a first phoenix/.test(minted.status),
-     `★ Mint: a plain phoenix of generation 1 for this wallet, fully grown, a 1-sat bond, last advanced at the network's time, hatched 21 advances before (${minted.status})`)
-  ok(await ev(`document.querySelector('#status .copyid')?.dataset.full`) === minted.id, "the mint's Tx is click-to-copy too")
-  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
-  ok(await until(`${cardOf(minted.id)} != null`) && await buttonsOf(minted.id) === 'transfer price burst', 'it shows in My NFTs, fully grown, ready to burst at once')
-
-  const saidEgg = dialogs.length
-  const firstEgg = await viaPanel('btnFxMintEgg', [{ accept: true }])
-  const g0 = firstEgg.tx && F.parseFoenxyzScript(firstEgg.tx.outputs[0].script)
-  ok(g0?.phase === 1 && toHex(g0.owner) === toHex(walletKey) && toHex(g0.holder) === toHex(walletKey) && g0.traits.every(v => v === 63) && g0.generation === 1 &&
-     g0.fee === 1 && g0.reward === 1 && g0.laid === MTP - 1 && g0.born.every(b => b === 0) && g0.stage === 0 && firstEgg.tx.outputs[0].value === 1 &&
-     /^✅ Minted a first egg/.test(firstEgg.status),
-     `★ Mint a first egg: plain, generation 1, this wallet its owner and holder, 1 sat to each, a 1-sat bond, laid at the network's time (${firstEgg.status})`)
-  const askedEgg = dialogs[saidEgg]?.message ?? ''
-  ok(/^Mint a first egg\?/.test(askedEgg) && /Each replica pays 1 sat to you, its owner, and 1 sat to its holder\./.test(askedEgg) && /This spends [\d,]+ sats from your wallet/.test(askedEgg),
-     "its confirm says what each replica pays and what leaves the wallet, before anything is spent")
-  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
-  ok(await until(`${cardOf(firstEgg.id)} != null`) && await buttonsOf(firstEgg.id) === 'replicate transfer burn', 'it shows in My NFTs: an egg, its block not yet mined, so no Hatch')
+  ok(await ev("(() => { const p = document.getElementById('advFoenxyz'); return p != null && document.getElementById('btnFxMint') == null && document.getElementById('btnFxMintEgg') == null && !/\\bmint/i.test(p.textContent) })()"),
+     '★ the wallet offers no mint, of a first phoenix or a first egg: every genuine egg descends from the genesis egg')
 
   const nonsense = await viaPanel('btnFxReplicate', [], 'not an outpoint')
   ok(/^Enter the egg's outpoint/.test(nonsense.status) && nonsense.tx == null, `nonsense refused: ${nonsense.status}`)
-  const notEgg = await viaPanel('btnFxReplicate', [], `${minted.id}:0`)
+  const someone = Signer.fromPrivateKey(new Uint8Array(32).fill(24))
+  const coinOf = (what) => [{ utxo: { txId: sha(what), outputIndex: 0, satoshis: 100000, script: '' } }]
+  const aPhoenix = await B.buildFoenxyzMintTx({ key: someone, funding: coinOf("someone's other coin"), state: bird({}, someone.publicKey()) })
+  raw.set(aPhoenix.txId, aPhoenix.tx.hex())
+  const notEgg = await viaPanel('btnFxReplicate', [], `${aPhoenix.txId}:0`)
   ok(notEgg.status === 'That is a phoenix: only an egg can be replicated.' && notEgg.tx == null, `a phoenix's outpoint refused: ${notEgg.status}`)
 
-  const someone = Signer.fromPrivateKey(new Uint8Array(32).fill(24))
-  const theirs = await B.buildFoenxyzMintTx({ key: someone, funding: [{ utxo: { txId: sha("someone's coin"), outputIndex: 0, satoshis: 100000, script: '' } }],
+  const theirs = await B.buildFoenxyzMintTx({ key: someone, funding: coinOf("someone's coin"),
     state: egg({ fee: 2, reward: 1, laid: MTP - 86400 }, someone.publicKey()) })
   raw.set(theirs.txId, theirs.tx.hex())
   const copied = await viaPanel('btnFxReplicate', [{ accept: true }], `${theirs.txId}:0`)
@@ -524,12 +508,11 @@ try {
      `★ Replicate by outpoint: someone's egg read from its transaction; the new egg this wallet's, theirs left with them, the fee to its owner and the reward to them (${copied.status})`)
   if (canJudge) {
     const cases = [
-      ...minted.tx.inputs.map((x, k) => ({ tx: minted.hex, input: k, lock: walletLock, amount: valueOf(outpointOf(x)), unlock: toHex(x.script) })),
       { tx: copied.hex, input: 0, lock: toHex(theirs.tx.outputs[0].script), amount: 1, unlock: toHex(copied.tx.inputs[0].script) },
       ...copied.tx.inputs.slice(1).map((x, k) => ({ tx: copied.hex, input: 1 + k, lock: walletLock, amount: valueOf(outpointOf(x)), unlock: toHex(x.script) })),
     ]
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
-    ok(cases.every(x => x.amount > 0) && v.every(x => x.ok), `★★★ the mint and the replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+    ok(cases.every(x => x.amount > 0) && v.every(x => x.ok), `★★★ the replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
   }
 
   console.log('10 · each card traced back to the first egg, through the wallet')
@@ -648,7 +631,6 @@ try {
   console.log("11 · a phoenix's buy link: shared by its holder, opened and bought in another wallet")
   const seller = Signer.fromPrivateKey(new Uint8Array(32).fill(26)), elsewhere = Signer.fromPrivateKey(new Uint8Array(32).fill(27))
   const scriptHash = (script) => Buffer.from(createHash('sha256').update(script).digest()).reverse().toString('hex')
-  const coinOf = (label) => [{ utxo: { txId: sha(label), outputIndex: 0, satoshis: 100000, script: '' } }]
   /** A phoenix of the seller's, minted on the test's chain, at the price given. */
   function sellersPhoenix(label, price) {
     const script = F.foenxyzScript(bird({ price, stage: 5 }, seller.publicKey()))

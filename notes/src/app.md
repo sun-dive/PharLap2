@@ -2686,44 +2686,14 @@ header of its egg's block (`getBlockHeaderBytes`). A buy's confirm says what the
 card's window closes once the buy is sent. Once sent, the token spent is marked sent and each token the spend made for
 this wallet is kept.
 
-## fxMintFirst
-
-```ts
-async function fxMintFirst(noun: string, fieldsAt: (now: number) => object, ask: string): Promise<void>
-```
-
-A first token minted from this wallet's coins (`mintFoenxyz`): plain (every trait 63), generation 1, born 0, this
-wallet its owner and holder, a 1-sat bond, and the fields `fieldsAt` gives for the network's time less a second;
-confirmed with `ask` and what leaves the wallet, then kept in My NFTs.
-
-## onFoenxyzMint
-
-```ts
-const onFoenxyzMint = () =>
-```
-
-⚙ Advanced, 🔥 foenxyz test: a first phoenix for testing on mainnet, as the build plan's life starts ("A first phoenix →
-it bursts → a second wallet replicates the egg → the holder hatches"). Fully grown (stage 21), not for sale; its last
-advance at the network's time and its hatch 21 advances of 21 hours before, so it can burst at once.
-
-## onFoenxyzMintEgg
-
-```ts
-const onFoenxyzMintEgg = () =>
-```
-
-⚙ Advanced, 🔥 foenxyz test: a first egg, as the design's genesis egg is (design doc §4): each replica pays 1 sat to its
-owner, this wallet, and 1 sat to its holder, and holds a 1-sat bond, 3 sats a copy; laid at the network's time, so its
-block's time comes after it.
-
 ## onFoenxyzReplicateOutpoint
 
 ```ts
 async function onFoenxyzReplicateOutpoint(): Promise<void>
 ```
 
-⚙ Advanced, 🔥 foenxyz test: an egg anyone holds, replicated by its outpoint (txid:output), for a second wallet to find
-the egg it is given. Its transaction is read, the output must be a foenxyz egg, and the replica is sent as a card's
+⚙ Advanced, 🔥 foenxyz: an egg anyone holds, replicated by its outpoint (txid:output), the genesis egg among them. The
+wallet offers no mint: every genuine egg descends from the genesis egg. Its transaction is read, the output must be a foenxyz egg, and the replica is sent as a card's
 Replicate sends it (`onFoenxyzSpend`): the new egg is this wallet's, the egg back stays with its holder.
 
 ## foenxyzTileEl
