@@ -16,10 +16,11 @@ recording is `test/foenxyz-walk-vectors.json` (local), made by `tools/gen-foenxy
 ## FOENXYZ_GENESIS
 
 ```ts
-export const FOENXYZ_GENESIS = 'a4e84a89…9dda:0'
+export const FOENXYZ_GENESIS = 'c5a2785d…d29735:0'
 ```
 
-The first egg's outpoint, where every walk ends: the genesis egg, minted by the sun-dive wallet (design doc §4), an
+The first egg's outpoint, where every walk ends: the genesis egg, minted by the sun-dive wallet (design doc §4) as a
+BRC-226 collection's second transaction, its collection `96926d1b…05d65f` (the template, the file, the storefront); an
 egg of generation 1 whose replicas each pay 1 sat to its owner and 1 sat to their holder.
 
 ## TOKEN_OUTPUTS

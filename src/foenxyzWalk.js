@@ -6,7 +6,7 @@ import { wireToTxid } from '../impl/js/signer.mjs'
 import { parseFoenxyzScript, FOENXYZ_UNLOCK_PUSHES, foenxyzUnlockPush } from './foenxyz.js'
 import { verifyMerkleProof } from './tokenProtocol.js'
 
-export const FOENXYZ_GENESIS = 'a4e84a89e5034fc0b975696453be9e044426b2b7b42d10b9e8ec98a4438b9dda:0'
+export const FOENXYZ_GENESIS = 'c5a2785dd4eefc19fdf71a4b42b76214e89977ef4df0eef9f5826b76e1d29735:0'
 const TOKEN_OUTPUTS = { 1: [0, 1], 2: [0], 3: [0], 5: [0], 6: [0], 7: [0], 8: [0] }
 const SPEND_NAME = { 1: 'replication', 2: 'transfer', 3: 'hatch', 4: 'burn', 5: 'price change', 6: 'buy', 7: 'advance', 8: 'burst' }
 const MAX_STEPS = 100000
