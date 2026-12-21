@@ -16,8 +16,8 @@ import { analyseCosign, cosignTransaction,  } from './cosign.js'
 import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
-import { parseFoenxyzScript, foenxyzScript, FOENXYZ_PHASE, FOENXYZ_TRAITS } from './foenxyz.js'
-import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf, buildFoenxyzGenesisTx } from './foenxyzBuilder.js'
+import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
+import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
 import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
@@ -33,7 +33,7 @@ import { publishPreview, resolvePreview, MAX_PREVIEW_BYTES } from './preview.js'
 import { publishBroadcast, resolveBroadcasts } from './broadcast.js'
 import { qrSvg, bsvPaymentUri } from './qr.js'
 import { verifyTokenLineage, verifyEditionCovenant } from './verify.js'
-import { parseTemplateScript, parseFileScript, parseStorefrontScript, parseLegacyFileScript, decodeTokenRules, RESTRICTION_REPLICABLE } from './tokenCodec.js'
+import { parseTemplateScript, parseFileScript, parseStorefrontScript, parseLegacyFileScript, decodeTokenRules,  } from './tokenCodec.js'
 import { cachedThumb, thumbResolved, cacheNoThumb, cacheThumbUrl, makeThumb, cachedMime, cacheMime, downscaleToAvatar } from './thumbs.js'
 import { publishProfile, resolveProfile } from './profile.js'
 import { readCorridor, postToNodeFeed,  } from './discussion.js'
@@ -3261,45 +3261,6 @@ async function onFoenxyzReplicateOutpoint() {
   await onFoenxyzSpend({ txId: m[1], outputIndex: Number(m[2]), tokenSats: out.value, lockHex: toHex(out.script) }, 'replicate')
 }
 
-async function onFoenxyzGenesis() {
-  const k = requireKey(); if (k == null) return
-  const name = val('fxGenName'), license = val('fxGenLicense'), description = ($('fxGenDescription')).value.trim()
-  let file, cover, backCover
-  try {
-    file = await readFile($('fxGenFile')); cover = await readFile($('fxGenCover')); backCover = await readFile($('fxGenBackCover'))
-  } catch (e) { setStatus(`A file could not be read: ${(e).message}`, 'error'); return }
-  if (!name || !description || !license || file == null || cover == null || backCover == null) {
-    setStatus('Enter the name, description and licence, and choose the file and both covers.', 'error'); return
-  }
-  if (parseBmcSet(Uint8Array.from(file.bytes)) == null) { setStatus('That file is not a BMC.', 'error'); return }
-  if (![cover, backCover].every(c => c.mimeType.startsWith('image/'))) { setStatus('Both covers must be images.', 'error'); return }
-  setStatus("Reading the network's time…")
-  try {
-    const now = (await provider.getMedianTime()) - 1
-    const me = k.publicKey()
-    const state = { phase: FOENXYZ_PHASE.EGG, owner: me, holder: me, fee: 1, reward: 1, laid: now, stage: 0, generation: 1,
-      born: new Uint8Array(32), traits: new Uint8Array(FOENXYZ_TRAITS).fill(63) }
-    const lock = foenxyzScript(state)
-    const r = await createCollection(provider, k, {
-      tokenName: name, supply: 0, restrictions: RESTRICTION_REPLICABLE, covenantScript: toHex(lock),
-      file: { ...file, mimeType: 'application/x.bmc' }, description, cover, backCover, license,
-      genesisTx: o => buildFoenxyzGenesisTx({ ...o, state }),
-      confirmSpend: total => confirm(`Mint the genesis egg, “${name}”?\n\n` +
-        `First its collection: the name, description and licence, ${file.fileName} (${kb(file.bytes.length)}) and both covers. ` +
-        `Then the egg, plain (every trait 63), generation 1, holding a 1-sat bond, laid at the network's time. ` +
-        `Each replica pays 1 sat to you, its owner, and 1 sat to its holder.\n\nThis spends ${total.toLocaleString()} sats from your wallet. Proceed?`),
-    })
-    const egg = r.tokenOutpoints[0]
-    store.add({ txId: egg.txId, outputIndex: egg.outputIndex, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(lock), tokenSats: 1 })
-    renderTokens()
-    setStatusHtml(`✅ Minted the genesis egg: it is in My NFTs. Its collection ${idChip(r.tx1Id)}, the egg ${idChip(egg.txId)}.`, 'ok')
-  } catch (e) {
-    const msg = (e).message
-    if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }
-    setStatus(`The mint failed: ${msg}`, 'error')
-  }
-}
-
 function foenxyzTileEl(t) {
   const s = fxState(t)
   const tile = document.createElement('button')
@@ -5379,7 +5340,6 @@ async function init() {
   ;($('edBond')).addEventListener('input', updateFeePctPreview)
   $('btnIncoming').onclick = () => void onCheckIncoming()
   $('btnFxReplicate').onclick = () => void onFoenxyzReplicateOutpoint()
-  $('btnFxGenesis').onclick = () => void onFoenxyzGenesis()
   $('btnTokBackupSave').onclick = () => onTokenBackupSave()
   $('btnTokBackupRestore').onclick = () => void onTokenBackupRestore()
   $('btnTokRescan').onclick = () => void rescanWalletHistory()

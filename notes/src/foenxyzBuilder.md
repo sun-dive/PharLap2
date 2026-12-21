@@ -163,7 +163,7 @@ export async function buildFoenxyzMintTx(opts): Promise<{ tx, txId, tokenVouts, 
 ```
 
 A first token: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the coins given. The
-wallet's one mint is the genesis egg's (`buildFoenxyzGenesisTx`); the tests make their first tokens with it.
+wallet offers no mint; the tests make their first tokens with it.
 
 ## buildFoenxyzGenesisTx
 
