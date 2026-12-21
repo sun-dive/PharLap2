@@ -493,6 +493,19 @@ try {
   await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
   ok(await until(`${cardOf(minted.id)} != null`) && await buttonsOf(minted.id) === 'transfer price burst', 'it shows in My NFTs, fully grown, ready to burst at once')
 
+  const saidEgg = dialogs.length
+  const firstEgg = await viaPanel('btnFxMintEgg', [{ accept: true }])
+  const g0 = firstEgg.tx && F.parseFoenxyzScript(firstEgg.tx.outputs[0].script)
+  ok(g0?.phase === 1 && toHex(g0.owner) === toHex(walletKey) && toHex(g0.holder) === toHex(walletKey) && g0.traits.every(v => v === 63) && g0.generation === 1 &&
+     g0.fee === 1 && g0.reward === 1 && g0.laid === MTP - 1 && g0.born.every(b => b === 0) && g0.stage === 0 && firstEgg.tx.outputs[0].value === 1 &&
+     /^✅ Minted a first egg/.test(firstEgg.status),
+     `★ Mint a first egg: plain, generation 1, this wallet its owner and holder, 1 sat to each, a 1-sat bond, laid at the network's time (${firstEgg.status})`)
+  const askedEgg = dialogs[saidEgg]?.message ?? ''
+  ok(/^Mint a first egg\?/.test(askedEgg) && /Each replica pays 1 sat to you, its owner, and 1 sat to its holder\./.test(askedEgg) && /This spends [\d,]+ sats from your wallet/.test(askedEgg),
+     "its confirm says what each replica pays and what leaves the wallet, before anything is spent")
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  ok(await until(`${cardOf(firstEgg.id)} != null`) && await buttonsOf(firstEgg.id) === 'replicate transfer burn', 'it shows in My NFTs: an egg, its block not yet mined, so no Hatch')
+
   const nonsense = await viaPanel('btnFxReplicate', [], 'not an outpoint')
   ok(/^Enter the egg's outpoint/.test(nonsense.status) && nonsense.tx == null, `nonsense refused: ${nonsense.status}`)
   const notEgg = await viaPanel('btnFxReplicate', [], `${minted.id}:0`)

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-7OIK7hTcAeaE3y9u8/eqOjriskpSYAfLtqcg/QyRKXU='">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-8VeTl0V6RHWZTynRb4QBvaQwX+XCQ0ect/Fwtdzzz/Y='">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/svg+xml" href="./brand/bitcoin-sv.svg" />
   <meta name="theme-color" content="#eab300" />
@@ -738,10 +738,11 @@
       <details id="advFoenxyz" class="adv-airgap" style="margin-top:12px" data-needs-key>
         <summary>🔥 foenxyz test</summary>
         <p class="muted" style="font-size:12px;margin:8px 0 12px">
-          For testing foenxyz on mainnet with tiny values. A first phoenix is minted plain and fully grown, so it can burst
-          at once. An egg anyone holds is replicated by its outpoint. Both show in My NFTs.
+          For foenxyz on mainnet with tiny values. A first phoenix is minted plain and fully grown, so it can burst at once;
+          a first egg plain, each replica paying 1 sat to its owner and 1 sat to its holder. An egg anyone holds is
+          replicated by its outpoint. All show in My NFTs.
         </p>
-        <div class="row"><button id="btnFxMint" class="secondary">Mint a first phoenix</button></div>
+        <div class="row"><button id="btnFxMint" class="secondary">Mint a first phoenix</button><button id="btnFxMintEgg" class="secondary">Mint a first egg</button></div>
         <label style="margin-top:10px">An egg to replicate (txid:output)</label>
         <div class="grid2">
           <input id="fxEggOutpoint" placeholder="txid:0" autocomplete="off" spellcheck="false" />
@@ -1246,7 +1247,7 @@
       "./impl/js/transaction.mjs": "sha384-7AitUFjvfbaiN3fdHseeTX7nq5KUGJJsKfm6o0gGqjm783iiK89CJKyTczurT3s/",
       "./src/airgap.js": "sha384-rjX8vMqkjaQiirVTvZvaF0tRWEIAIAVXmQPi7/3XlVpAicTRO0ViTaUSyEyPbAPd",
       "./src/album.js": "sha384-wb8BZqlKk6u5r+6aDx/wqmtof2+ywU7J8QRTqrye9vXhdyNs95EsTnz9cg9EyOSb",
-      "./src/app.js": "sha384-q6KsetXmM1g4vAcSJ0TP/iqvyKjDb1Ti4QhWT155M/zkHMM1dC+jVOJhmPm3pt3I",
+      "./src/app.js": "sha384-zZvFE79UYzl+q8Tjkjw0JqzUzzSztx+UquAsxKTIdDJVbVu7Lx0RVqp0nW73Js1P",
       "./src/bmc.js": "sha384-CbLkBbchKsTujiuqwFcUt3lxFrU5WSbMhftFOzWPEfGVQ/X4xrVT0Bt2lWzVGmrl",
       "./src/bmf.js": "sha384-dYWykwlVSpNv53oyF9Au8P3skweMlAB0mkvDYrLediH7M1M4FKH6gCjSb3peTVDP",
       "./src/broadcast.js": "sha384-3RlR74JDaz1lD151SYF7TShzL++P6ZEvf3hSl7VBlrELyRSxy7ngjJoUDOd+9JSK",
@@ -1364,7 +1365,7 @@
   <link rel="modulepreload" href="./vendor/noble-hashes/pbkdf2.js" integrity="sha384-WO4WbsYHGdJIcIXS/DJ+onOMytASrP5MvrN1GxVSH1X6agi0co4mv/3M0ddU3KSR">
   <link rel="modulepreload" href="./vendor/noble-hashes/sha2.js" integrity="sha384-YXgpTrphhgj/WMtfF9PcPZQOE57vqATkv4wTjdFflOBTMR5ro2T6S/MkCc9vVH5q">
   <link rel="modulepreload" href="./vendor/noble-hashes/utils.js" integrity="sha384-YFMR8BWPimRHARZs0bAtgjKOWPQL0ND/lZk6QwHVzhzx71FWSqzQb1ToPgVtqapB">
-  <script type="module" src="./src/app.js" integrity="sha384-q6KsetXmM1g4vAcSJ0TP/iqvyKjDb1Ti4QhWT155M/zkHMM1dC+jVOJhmPm3pt3I"></script>
+  <script type="module" src="./src/app.js" integrity="sha384-zZvFE79UYzl+q8Tjkjw0JqzUzzSztx+UquAsxKTIdDJVbVu7Lx0RVqp0nW73Js1P"></script>
   <script src="./src/startcheck.js" integrity="sha384-6JoX8USB9TaeIj9bC+MU35L+p2R8+ovUHt1VIaQ4pZMRY3PaA/alyFU2y8c/uKYj"></script>
 </body>
 </html>

@@ -3248,32 +3248,33 @@ async function onFoenxyzSpend(t, spend) {
   }
 }
 
-async function onFoenxyzMint() {
+async function fxMintFirst(noun, fieldsAt, ask) {
   const k = requireKey(); if (k == null) return
   setStatus("Reading the network's time…")
   try {
-    const mtp = await provider.getMedianTime()
-    const advanced = mtp - 1
-    const hatched = advanced - FX_STAGES * FX_ADVANCE_AFTER
+    const now = (await provider.getMedianTime()) - 1
     const me = k.publicKey()
-    const state = {
-      phase: FOENXYZ_PHASE.PHOENIX, owner: me, holder: me, price: 0, hatched, advanced, stage: FX_STAGES, generation: 1,
-      born: new Uint8Array(32), traits: new Uint8Array(FOENXYZ_TRAITS).fill(63),
-    }
     const r = await mintFoenxyz(provider, k, {
-      state,
-      confirmSpend: total => confirm('Mint a first phoenix, for testing?\n\nPlain (every trait 63), generation 1, holding a 1-sat bond, its hatch dated ' +
-        `21 days back by the network's clock so it can burst at once.\n\nThis spends ${total.toLocaleString()} sats from your wallet: the bond and the network fee.\n\nProceed?`),
+      state: { owner: me, holder: me, generation: 1, born: new Uint8Array(32), traits: new Uint8Array(FOENXYZ_TRAITS).fill(63), ...fieldsAt(now) },
+      confirmSpend: total => confirm(`${ask}\n\nThis spends ${total.toLocaleString()} sats from your wallet: the bond and the network fee.\n\nProceed?`),
     })
     store.add({ txId: r.txId, outputIndex: 0, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(r.tx.outputs[0].script), tokenSats: r.tx.outputs[0].value })
     renderTokens()
-    setStatusHtml(`✅ Minted a first phoenix: it is in My NFTs. Tx ${idChip(r.txId)}.`, 'ok')
+    setStatusHtml(`✅ Minted a first ${noun}: it is in My NFTs. Tx ${idChip(r.txId)}.`, 'ok')
   } catch (e) {
     const msg = (e).message
     if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }
     setStatus(`The mint failed: ${msg}`, 'error')
   }
 }
+
+const onFoenxyzMint = () => fxMintFirst('phoenix',
+  (now) => ({ phase: FOENXYZ_PHASE.PHOENIX, price: 0, hatched: now - FX_STAGES * FX_ADVANCE_AFTER, advanced: now, stage: FX_STAGES }),
+  'Mint a first phoenix, for testing?\n\nPlain (every trait 63), generation 1, fully grown, holding a 1-sat bond, so it can burst at once.')
+
+const onFoenxyzMintEgg = () => fxMintFirst('egg',
+  (now) => ({ phase: FOENXYZ_PHASE.EGG, fee: 1, reward: 1, laid: now, stage: 0 }),
+  "Mint a first egg?\n\nPlain (every trait 63), generation 1, holding a 1-sat bond, laid at the network's time. Each replica pays 1 sat to you, its owner, and 1 sat to its holder.")
 
 async function onFoenxyzReplicateOutpoint() {
   if (requireKey() == null) return
@@ -5367,6 +5368,7 @@ async function init() {
   ;($('edBond')).addEventListener('input', updateFeePctPreview)
   $('btnIncoming').onclick = () => void onCheckIncoming()
   $('btnFxMint').onclick = () => void onFoenxyzMint()
+  $('btnFxMintEgg').onclick = () => void onFoenxyzMintEgg()
   $('btnFxReplicate').onclick = () => void onFoenxyzReplicateOutpoint()
   $('btnTokBackupSave').onclick = () => onTokenBackupSave()
   $('btnTokBackupRestore').onclick = () => void onTokenBackupRestore()
