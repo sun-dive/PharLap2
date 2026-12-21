@@ -2692,9 +2692,23 @@ this wallet is kept.
 async function onFoenxyzReplicateOutpoint(): Promise<void>
 ```
 
-⚙ Advanced, 🔥 foenxyz: an egg anyone holds, replicated by its outpoint (txid:output), the genesis egg among them. The
-wallet offers no mint: every genuine egg descends from the genesis egg. Its transaction is read, the output must be a foenxyz egg, and the replica is sent as a card's
-Replicate sends it (`onFoenxyzSpend`): the new egg is this wallet's, the egg back stays with its holder.
+⚙ Advanced, 🔥 foenxyz: an egg anyone holds, replicated by its outpoint (txid:output), the genesis egg among them.
+Every genuine egg descends from the genesis egg; the wallet's one mint is the genesis egg's (`onFoenxyzGenesis`). Its
+transaction is read, the output must be a foenxyz egg, and the replica is sent as a card's Replicate sends it
+(`onFoenxyzSpend`): the new egg is this wallet's, the egg back stays with its holder.
+
+## onFoenxyzGenesis
+
+```ts
+async function onFoenxyzGenesis(): Promise<void>
+```
+
+⚙ Advanced, 🔥 foenxyz: the genesis egg, minted as any BRC-226 collection is (`createCollection`). The first
+transaction: its name, description and licence, its file (read back as a BMC before anything is sent, and written as
+`application/x.bmc`) and both covers, each byte for byte as chosen; replicable, the egg's script as its covenant. The
+second, paid from the first's change (`buildFoenxyzGenesisTx`): the egg, plain (every trait 63), generation 1, this
+wallet its owner and holder, each replica paying 1 sat to its owner and 1 sat to its holder, a 1-sat bond, laid at the
+network's time less a second. Confirmed with what leaves the wallet, then kept in My NFTs.
 
 ## foenxyzTileEl
 

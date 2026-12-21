@@ -227,6 +227,11 @@ export async function buildFoenxyzMintTx(opts) {
   return { tx, txId: tx.txid(), tokenVouts: [0], changeVout: changeSats > 0 ? changeVout : null }
 }
 
+export async function buildFoenxyzGenesisTx(opts) {
+  const r = await buildFoenxyzMintTx({ key: opts.key, funding: opts.funding, state: opts.state, satoshis: opts.outputSats, feePerKb: opts.feePerKb })
+  return { tx: r.tx, tx2Id: r.txId, tokenVouts: r.tokenVouts, changeVout: r.changeVout, changeSats: r.changeVout == null ? 0 : r.tx.outputs[r.changeVout].value }
+}
+
 export const scriptHashOf = (lockBytes) => toHex(reversed(sha256(Uint8Array.from(lockBytes))))
 
 export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds = []) {

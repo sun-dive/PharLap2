@@ -230,7 +230,7 @@ export async function createCollection(
       utxo: { txId: t1.tx1Id, outputIndex: t1.changeVout, satoshis: t1.changeSats, script: '' },
     },
   ]
-  const t2 = await buildGenesisTx({
+  const t2 = await (params.genesisTx ?? buildGenesisTx)({
     key,
     funding: t2Funding,
     tx1Id: t1.tx1Id,

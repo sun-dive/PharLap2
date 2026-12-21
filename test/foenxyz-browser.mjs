@@ -27,10 +27,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join, extname, normalize, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { crc32 } from 'node:zlib'
 import { link } from './link.mjs'
 import { Signer } from '../impl/js/signer.mjs'
 import { toHex } from '../impl/js/bytes.mjs'
 import { Tx } from '../impl/js/transaction.mjs'
+import { LockingScript } from '../impl/js/script.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -40,9 +42,11 @@ const shotsAt = process.argv.indexOf('--shots')
 const SHOTS = shotsAt > 0 ? resolve(process.argv[shotsAt + 1]) : null
 
 const linked = mkdtempSync(join(tmpdir(), 'fxw-'))
-for (const m of ['foenxyz', 'foenxyzBuilder']) await link({ entryPoints: [join(ROOT, 'src', `${m}.js`)], outfile: join(linked, `${m}.mjs`) })
+for (const m of ['foenxyz', 'foenxyzBuilder', 'tokenCodec', 'compress']) await link({ entryPoints: [join(ROOT, 'src', `${m}.js`)], outfile: join(linked, `${m}.mjs`) })
 const F = await import(pathToFileURL(join(linked, 'foenxyz.mjs')).href)
 const B = await import(pathToFileURL(join(linked, 'foenxyzBuilder.mjs')).href)
+const TC = await import(pathToFileURL(join(linked, 'tokenCodec.mjs')).href)
+const Z = await import(pathToFileURL(join(linked, 'compress.mjs')).href)
 rmSync(linked, { recursive: true, force: true })
 
 // ── the network, as this test answers it ──────────────────────────────────────────────────────────────────────────
@@ -467,7 +471,7 @@ try {
     ok(sentTxs.length === 7 && v.every(x => x.ok), `★★★ all ${sentTxs.length} transactions the page broadcast, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted${v.some(x => !x.ok) ? ` (${v.map((x, k) => x.ok ? '' : `${k}: ${x.error}`).filter(Boolean).join('; ')})` : ''}`)
   }
 
-  console.log('9 · ⚙ Advanced, foenxyz: no mint; an egg replicated by its outpoint')
+  console.log("9 · ⚙ Advanced, foenxyz: no mint but the genesis egg's; an egg replicated by its outpoint")
   const valueOf = (key) => {
     if (key === `${COIN.tx_hash}:0`) return COIN.value
     for (const b of broadcasts) { const t = Tx.parse(b.hex); const [id, k] = key.split(':'); if (t.txid() === id) return t.outputs[Number(k)]?.value }
@@ -484,8 +488,8 @@ try {
     const hex = broadcasts[broadcasts.length - 1].hex, tx = Tx.parse(hex)
     return { status, hex, tx, id: tx.txid() }
   }
-  ok(await ev("(() => { const p = document.getElementById('advFoenxyz'); return p != null && document.getElementById('btnFxMint') == null && document.getElementById('btnFxMintEgg') == null && !/\\bmint/i.test(p.textContent) })()"),
-     '★ the wallet offers no mint, of a first phoenix or a first egg: every genuine egg descends from the genesis egg')
+  ok(await ev("(() => { const p = document.getElementById('advFoenxyz'); return p != null && document.getElementById('btnFxMint') == null && document.getElementById('btnFxMintEgg') == null && [...p.querySelectorAll('button')].filter(b => /\\bmint/i.test(b.textContent)).map(b => b.id).join() === 'btnFxGenesis' })()"),
+     "★ the wallet offers no mint of a first phoenix or a first egg; its one mint is the genesis egg's")
 
   const nonsense = await viaPanel('btnFxReplicate', [], 'not an outpoint')
   ok(/^Enter the egg's outpoint/.test(nonsense.status) && nonsense.tx == null, `nonsense refused: ${nonsense.status}`)
@@ -513,6 +517,63 @@ try {
     ]
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
     ok(cases.every(x => x.amount > 0) && v.every(x => x.ok), `★★★ the replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  // the genesis egg, minted through the panel as any BRC-226 is: its collection, then the egg, paid from its change
+  const storeZip = (files) => {
+    const local = [], central = []
+    let at = 0
+    for (const [name, data] of files) {
+      const n = Buffer.from(name), d = Buffer.from(data), c = crc32(d)
+      const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(10, 4); h.writeUInt32LE(c, 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(n.length, 26)
+      const e = Buffer.alloc(46); e.writeUInt32LE(0x02014b50, 0); e.writeUInt16LE(10, 4); e.writeUInt16LE(10, 6); e.writeUInt32LE(c, 16); e.writeUInt32LE(d.length, 20); e.writeUInt32LE(d.length, 24); e.writeUInt16LE(n.length, 28); e.writeUInt32LE(at, 42)
+      local.push(h, n, d); central.push(e, n); at += 30 + n.length + d.length
+    }
+    const dir = Buffer.concat(central), end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(at, 16)
+    return Buffer.concat([...local, dir, end])
+  }
+  const BMC = storeZip([['bmc.json', JSON.stringify({ name: 'foenxyz', members: [{ name: 'rules', file: 'rules.txt', mime: 'text/plain' }] })], ['rules.txt', 'The rules. '.repeat(120)]])
+  const FRONT = Buffer.from(sha('the front cover'), 'hex'), BACK = Buffer.from(sha('the back cover'), 'hex')
+  const NAME = 'foenxyz: the egg that fell from the sky', LICENCE = 'MIT AND Apache-2.0', STORY = 'No one knows where the very first egg came from.'
+  const put = (id, name, type, bytes) => `(() => { const t = new DataTransfer(); t.items.add(new File([new Uint8Array(${JSON.stringify([...bytes])})], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} })); document.getElementById('${id}').files = t.files })();`
+  async function mintGenesis(story, answers) {
+    replies = [...answers]
+    const before = broadcasts.length, said = dialogs.length, was = await statusNow()
+    await ev(`(() => { document.querySelector('.tab[data-tab="wallet"]').click();
+      document.getElementById('fxGenName').value = ${JSON.stringify(NAME)}; document.getElementById('fxGenLicense').value = ${JSON.stringify(LICENCE)};
+      document.getElementById('fxGenDescription').value = ${JSON.stringify(story)};
+      ${put('fxGenFile', 'foenxyz.bmc', '', BMC)} ${put('fxGenCover', 'front.webp', 'image/webp', FRONT)} ${put('fxGenBackCover', 'back.webp', 'image/webp', BACK)}
+      document.getElementById('btnFxGenesis').click(); return 1 })()`)
+    await until(`(() => { const t = document.getElementById('status').textContent; return t !== ${JSON.stringify(was)} && /^(✅|Cancelled|The mint failed|Enter|That|Both|A file)/.test(t) })()`, 30000)
+    return { status: await statusNow(), sent: broadcasts.slice(before).map(b => ({ hex: b.hex, tx: Tx.parse(b.hex) })), said: dialogs.slice(said) }
+  }
+  const unnamed = await mintGenesis('', [])
+  ok(/^Enter the name, description and licence/.test(unnamed.status) && unnamed.sent.length === 0, `the genesis without its description refused, nothing sent: ${unnamed.status}`)
+  const g = await mintGenesis(STORY, [{ accept: true }])
+  const [g1, g2] = g.sent.map(x => x.tx)
+  const fieldsOf = (parse, o) => parse(LockingScript.fromBinary(o.script))?.fields
+  const tpl = g1 && fieldsOf(TC.parseTemplateScript, g1.outputs[0]), gf = g1 && fieldsOf(TC.parseFileScript, g1.outputs[1]), gs = g1 && fieldsOf(TC.parseStorefrontScript, g1.outputs[2])
+  const sameBytes = (a, b) => a != null && b != null && Buffer.from(Uint8Array.from(a)).equals(Buffer.from(b))
+  const ge = g2 && F.parseFoenxyzScript(g2.outputs[0].script)
+  ok(g.sent.length === 2 && g2.inputs.length === 1 && toHex(Uint8Array.from(g2.inputs[0].txid).reverse()) === g1.txid() && g2.inputs[0].vout === 3 &&
+     /^✅ Minted the genesis egg/.test(g.status) && g.said[0]?.message.startsWith(`Mint the genesis egg, “${NAME}”?`) && g.said[0].message.includes('This spends'),
+     `★★★ Mint the genesis egg: confirmed, then its collection broadcast and the egg's, paid from the collection's change (${g.status})`)
+  ok(tpl?.tokenName === NAME && tpl.license === LICENCE && tpl.covenantScript === toHex(g2.outputs[0].script) &&
+     tpl.fileHash === createHash('sha256').update(BMC).digest('hex') && TC.decodeTokenRules(tpl.tokenRules).isReplicable &&
+     gf?.mimeType === 'application/x.bmc' && sameBytes(await Z.decompress(Array.from(gf.fileBytes)), BMC) &&
+     gs?.description === STORY && sameBytes(gs.coverBytes, FRONT) && sameBytes(gs.backCoverBytes, BACK),
+     "★★ its collection as the panel was given it: the name, licence and description, the egg's script as its covenant, the BMC gzipped and back byte for byte, both covers byte for byte")
+  ok(ge?.phase === 1 && ge.generation === 1 && ge.fee === 1 && ge.reward === 1 && ge.stage === 0 && ge.laid === MTP - 1 && ge.traits.every(t => t === 63) &&
+     toHex(ge.owner) === toHex(walletKey) && toHex(ge.holder) === toHex(walletKey) && g2.outputs[0].value === 1 && await isHeld(g2.txid(), 0),
+     "★★ the egg: plain, generation 1, 1 sat to its owner and 1 to its holder a replica, laid at the network's time, this wallet's; held in My NFTs")
+  if (canJudge && g1 && g2) {
+    const cases = [
+      ...g1.inputs.map((x, k) => ({ tx: g.sent[0].hex, input: k, lock: walletLock, amount: valueOf(outpointOf(x)), unlock: toHex(x.script) })),
+      { tx: g.sent[1].hex, input: 0, lock: walletLock, amount: g1.outputs[3].value, unlock: toHex(g2.inputs[0].script) },
+    ]
+    const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+    ok(cases.every(x => x.amount > 0) && v.every(x => x.ok), `★★★ the genesis mint, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
   }
 
   console.log('10 · each card traced back to the first egg, through the wallet')

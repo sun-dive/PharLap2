@@ -16,6 +16,9 @@
  *   5 · what the builder will not write
  *   6 · what a wallet finds in its own history (Check Incoming): what it holds at each point of the life, and nothing
  *       it gave away, sold, burned or saw spent
+ *   7 · each spend through the wallet's coins, its confirm and its broadcast
+ *   8 · the genesis egg, minted as any BRC-226 is (createCollection): its collection first, then the egg, paid from the
+ *       first's change; the standard mint's own second transaction unchanged
  *
  *   node test/foenxyz-builder.mjs [jetmora's basic/test/spend-sv.php]
  */
@@ -29,6 +32,7 @@ import { createHash } from 'node:crypto'
 import { Signer } from '../impl/js/signer.mjs'
 import { Tx, preimage, dsha256 } from '../impl/js/transaction.mjs'
 import { fromHex, toHex, reversed, readU32LE } from '../impl/js/bytes.mjs'
+import { LockingScript } from '../impl/js/script.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 let pass = 0, fail = 0
@@ -45,9 +49,12 @@ try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not 
 const judge = (cases) => JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
 
 const tmp = mkdtempSync(join(tmpdir(), 'fxb-'))
-for (const m of ['foenxyzBuilder', 'foenxyz']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
+for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
 const B = await import(pathToFileURL(join(tmp, 'foenxyzBuilder.mjs')).href)
 const F = await import(pathToFileURL(join(tmp, 'foenxyz.mjs')).href)
+const CB = await import(pathToFileURL(join(tmp, 'collectionBuilder.mjs')).href)
+const TC = await import(pathToFileURL(join(tmp, 'tokenCodec.mjs')).href)
+const Z = await import(pathToFileURL(join(tmp, 'compress.mjs')).href)
 const tryIt = async (f) => { try { return await f() } catch (e) { return e } }
 
 // ── 1 · THE UNLOCK AND THE FRAME, AS THE COMPILER WRITES THEM ────────────────────────────────────────────────────────
@@ -425,6 +432,76 @@ const built = cases.filter((c) => c.r)
   const w = walletOf(BUYER)
   const e = await tryIt(() => B.spendFoenxyz(w.provider, BUYER, { spend: 'replicate', token: tokenOf(egg), confirmSpend: async () => false }))
   ok(e instanceof Error && e.message === 'SPEND_CANCELLED' && w.sent.length === 0 && w.pending.length === 0, 'cancelled at the confirm: nothing broadcast, nothing recorded')
+}
+
+// ── 8 · THE GENESIS EGG, MINTED AS ANY BRC-226 IS (createCollection, its second transaction the egg's) ──────────────
+{
+  const COIN = 600000, coinId = toHex(sha("the minter's coin"))
+  const walletFor = () => {
+    const sent = [], pending = []
+    return { sent, pending, provider: {
+      getUtxos: async () => [{ txId: toHex(sha('a 1-sat marker')), outputIndex: 1, satoshis: 1, script: '' }, { txId: coinId, outputIndex: 0, satoshis: COIN, script: '' }],
+      broadcast: async (hex) => { sent.push(hex); return 'WoC' },
+      registerPendingTx: (txId, spent, change) => { pending.push({ txId, spent, change }) },
+    } }
+  }
+  const genesis = { phase: 1, owner: pub(HOLDER), holder: pub(HOLDER), fee: 1, reward: 1, traits: PLAIN, generation: 1, born: Z32, laid: T - 86400, stage: 0 }
+  const lock = F.foenxyzScript(genesis)
+  const bmc = Array.from(new TextEncoder().encode('a BMC: here any bytes that gzip smaller. '.repeat(200)))
+  const cover = { mimeType: 'image/webp', fileName: 'front.webp', bytes: Array.from(sha('the front cover')) }
+  const backCover = { mimeType: 'image/webp', fileName: 'back.webp', bytes: Array.from(sha('the back cover')) }
+  const NAME = 'foenxyz: the egg that fell from the sky', LICENCE = 'MIT AND Apache-2.0', STORY = 'No one knows where the very first egg came from.'
+  const w = walletFor()
+  let asked = null
+  const r = await tryIt(() => CB.createCollection(w.provider, HOLDER, {
+    tokenName: NAME, supply: 0, restrictions: TC.RESTRICTION_REPLICABLE, covenantScript: toHex(lock),
+    file: { mimeType: 'application/x.bmc', fileName: 'foenxyz.bmc', bytes: bmc }, description: STORY, cover, backCover, license: LICENCE,
+    genesisTx: (o) => B.buildFoenxyzGenesisTx({ ...o, state: genesis }),
+    confirmSpend: async (total) => { asked = total; return true },
+  }))
+  if (r instanceof Error) ok(false, `the genesis mint: ${r.message}`)
+  else {
+    const [t1, t2] = w.sent.map((h) => Tx.parse(fromHex(h)))
+    const fields = (parse, o) => parse(LockingScript.fromBinary(o.script))?.fields
+    const tpl = fields(TC.parseTemplateScript, t1.outputs[0]), f = fields(TC.parseFileScript, t1.outputs[1]), s = fields(TC.parseStorefrontScript, t1.outputs[2])
+    const rules = tpl && TC.decodeTokenRules(tpl.tokenRules)
+    const unzipped = f && await Z.decompress(Array.from(f.fileBytes))
+    const same = (a, b) => a != null && b != null && toHex(Uint8Array.from(a)) === toHex(Uint8Array.from(b))
+    const mine = toHex(HOLDER.lockingScript())
+    ok(w.sent.length === 2 && t2.inputs.length === 1 && toHex(reversed(t2.inputs[0].txid)) === t1.txid() && t2.inputs[0].vout === 3 &&
+       r.collectionId === t1.txid() && r.tx1Id === t1.txid() && r.tx2Id === t2.txid() &&
+       r.tokenOutpoints.length === 1 && r.tokenOutpoints[0].txId === t2.txid() && r.tokenOutpoints[0].outputIndex === 0,
+       "★★★ two transactions, as any BRC-226 mint: the collection's, then the egg's, paid from the first's change")
+    ok(t1.outputs.length === 4 && t1.outputs.slice(0, 3).every((o) => o.value === 1) && toHex(t1.outputs[3].script) === mine &&
+       toHex(reversed(t1.inputs[0].txid)) === coinId && t1.inputs.length === 1,
+       "the collection's: template, file, storefront, 1 sat each, the change back to the minter; paid from its coin, never its 1-sat marker")
+    ok(tpl?.tokenName === NAME && tpl.license === LICENCE && tpl.covenantScript === toHex(lock) && tpl.fileHash === CB.sha256Hex(bmc) &&
+       rules?.supply === 0 && rules.isReplicable && rules.isCompressed && !rules.isEncrypted,
+       "★★ its template: the name, the licence, the egg's script as its covenant, the file's hash; replicable, the file gzipped")
+    ok(f?.mimeType === 'application/x.bmc' && f.fileName === 'foenxyz.bmc' && f.fileBytes.length < bmc.length && same(unzipped, bmc),
+       '★★ its file: the BMC gzipped, and back byte for byte')
+    ok(s?.description === STORY && same(s.coverBytes, cover.bytes) && s.coverMimeType === 'image/webp' && same(s.backCoverBytes, backCover.bytes) &&
+       s.backCoverMimeType === 'image/webp', '★★ its storefront: the description, and both covers byte for byte')
+    const e = F.parseFoenxyzScript(t2.outputs[0].script)
+    ok(toHex(t2.outputs[0].script) === toHex(lock) && t2.outputs[0].value === 1 && e?.phase === 1 && e.generation === 1 && e.fee === 1 && e.reward === 1 &&
+       e.traits.every((t) => t === 63) && toHex(e.owner) === toHex(pub(HOLDER)) && toHex(e.holder) === toHex(pub(HOLDER)) &&
+       t2.outputs.length === 2 && toHex(t2.outputs[1].script) === mine,
+       "★★★ the egg's: the genesis egg alone at output 0, its state written whole, holding 1 sat; the change back to the minter")
+    const v = judge([
+      { tx: w.sent[0], input: 0, lock: mine, amount: COIN, unlock: toHex(t1.inputs[0].script) },
+      { tx: w.sent[1], input: 0, lock: mine, amount: t1.outputs[3].value, unlock: toHex(t2.inputs[0].script) },
+    ])
+    ok(v.length === 2 && v.every((x) => x.ok), `★★★ both judged whole by jetmora's SV interpreter: ${v.filter((x) => x.ok).length} of ${v.length} inputs`)
+    ok(asked === COIN - t2.outputs[1].value && w.pending.length === 2 && w.pending[0].txId === t1.txid() && w.pending[0].spent[0].txId === coinId &&
+       w.pending[0].change.outputIndex === 3 && w.pending[1].txId === t2.txid() && w.pending[1].spent[0].txId === t1.txid() && w.pending[1].change.outputIndex === 1,
+       "the confirm asks with what leaves the wallet; both recorded as pending, the egg's change the wallet's next coin")
+  }
+  const plain = walletFor()
+  const p = await tryIt(() => CB.createCollection(plain.provider, HOLDER, { tokenName: 'a limited run', supply: 1, description: 'two', confirmSpend: async () => true }))
+  const p1 = !(p instanceof Error) && Tx.parse(fromHex(plain.sent[0]))
+  const own = p1 && await CB.buildGenesisTx({ key: HOLDER, tx1Id: p1.txid(), mintCount: 1, stateData: '', outputSats: 1, feePerKb: CB.DEFAULT_FEE_PER_KB,
+    funding: [{ utxo: { txId: p1.txid(), outputIndex: p1.outputs.length - 1, satoshis: p1.outputs[p1.outputs.length - 1].value, script: '' } }] })
+  ok(own != null && plain.sent[1] === own.tx.hex(), "★ without one, the standard mint's second transaction is buildGenesisTx's, byte for byte")
 }
 
 rmSync(tmp, { recursive: true, force: true })

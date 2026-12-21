@@ -328,6 +328,11 @@ At `const t1 = await buildTemplateTx({ key, funding, template, file, storefront,
 Build BOTH transactions offline first. Only broadcast once both succeed, so a failure (e.g.
 insufficient change for the genesis mint) never leaves an orphaned template tx on-chain.
 
+At `const t2 = await (params.genesisTx ?? buildGenesisTx)({`:
+
+The genesis transaction is the caller's to choose (`params.genesisTx`): it is given what `buildGenesisTx` is given and
+returns what it returns (`tx`, `tx2Id`, `tokenVouts`, `changeVout`, `changeSats`). Without one, `buildGenesisTx`.
+
 At `if (params.confirmSpend != null && !(await params.confirmSpend(spentSats(selected, t2.changeSats)...`:
 
 Spend gate (exact total now known): give the caller a chance to confirm before any sats move.

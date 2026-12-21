@@ -163,7 +163,17 @@ export async function buildFoenxyzMintTx(opts): Promise<{ tx, txId, tokenVouts, 
 ```
 
 A first token: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the coins given. The
-wallet offers no mint; the tests make their first tokens with it.
+wallet's one mint is the genesis egg's (`buildFoenxyzGenesisTx`); the tests make their first tokens with it.
+
+## buildFoenxyzGenesisTx
+
+```ts
+export async function buildFoenxyzGenesisTx(opts): Promise<{ tx, tx2Id, tokenVouts, changeVout, changeSats }>
+```
+
+The genesis egg as a BRC-226 collection's second transaction (`createCollection`'s `genesisTx`): `buildFoenxyzMintTx`
+with `opts.state`, paid by the first transaction's change, the egg holding `outputSats`; its result in
+`buildGenesisTx`'s shape.
 
 ## scriptHashOf
 
