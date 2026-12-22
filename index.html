@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-ohPg8+B7Z4S0hmAimUByvdTDzRR16+KOcTAoaBM5S3M='">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-oBa3tNOT8NF2lknVik6MX8IRKqXm+i0mgI4a3GT2qo0='">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/svg+xml" href="./brand/bitcoin-sv.svg" />
   <meta name="theme-color" content="#eab300" />
@@ -896,7 +896,7 @@
 
     <section class="tabpanel" id="tab-discussions" role="tabpanel">
       <div class="card">
-        <p class="help-sub">Members-only discussion for each collection you hold — you see posts from the creator and everyone up your lineage; post to your line and your downstream sees it.</p>
+        <p class="help-sub">Members-only discussion for each collection and each foenxyz family you hold: you see posts from its creator or owner and everyone up your lineage; post to your line and your downstream sees it.</p>
         <div class="row" style="margin:6px 0 12px"><button id="btnDiscRefresh" class="secondary">🔄 Refresh</button></div>
         <div id="discRooms"></div>
         <div id="discThread" hidden></div>
@@ -1244,7 +1244,7 @@
       "./impl/js/transaction.mjs": "sha384-7AitUFjvfbaiN3fdHseeTX7nq5KUGJJsKfm6o0gGqjm783iiK89CJKyTczurT3s/",
       "./src/airgap.js": "sha384-rjX8vMqkjaQiirVTvZvaF0tRWEIAIAVXmQPi7/3XlVpAicTRO0ViTaUSyEyPbAPd",
       "./src/album.js": "sha384-wb8BZqlKk6u5r+6aDx/wqmtof2+ywU7J8QRTqrye9vXhdyNs95EsTnz9cg9EyOSb",
-      "./src/app.js": "sha384-unfOniAMDh48issT1Rm23v+j/rszpGF/YcJLVi64bmprxwk9z7V7CFelB5pwVGnO",
+      "./src/app.js": "sha384-U506I4OWFytG1U630mqhFkhD1vhcbA+E2bRWkLUmhYgvRVmtk0fqtptTyn/WUkdP",
       "./src/bmc.js": "sha384-CbLkBbchKsTujiuqwFcUt3lxFrU5WSbMhftFOzWPEfGVQ/X4xrVT0Bt2lWzVGmrl",
       "./src/bmf.js": "sha384-dYWykwlVSpNv53oyF9Au8P3skweMlAB0mkvDYrLediH7M1M4FKH6gCjSb3peTVDP",
       "./src/broadcast.js": "sha384-3RlR74JDaz1lD151SYF7TShzL++P6ZEvf3hSl7VBlrELyRSxy7ngjJoUDOd+9JSK",
@@ -1255,10 +1255,10 @@
       "./src/contentCrypto.js": "sha384-Cq8Xlv/wTXhzfF0QvOIiCc12AgwLW8un1sxuxKXNkSWa6hXRVPONdC9grMtpE+IR",
       "./src/cosign.js": "sha384-fM2Aj5qWgYqlYRftgsnsA+TFeuehlRa+uFNKj7SvhaUYcVHzYszUZ2tKq0Gf/VFI",
       "./src/covenant.js": "sha384-GKsUquvotzHfKysP6emoyiCwKxeITSvXDR6AAeZyY53Ukebo3HAPoIOWgFGOojxL",
-      "./src/discussion.js": "sha384-VyRFMslTQQvLXQ/MTpEv5VjvVILk9o/DfGrWewATm6JzohhgIEm1OxL9FzhUGj9M",
-      "./src/editionBuilder.js": "sha384-jvv1PsXzVExPATHoKXZV/c/GR+1wEV2zxvaw7K/6uS1wCCQ6ueiYD0WfQfEhulN/",
+      "./src/discussion.js": "sha384-Lims+a5ir5AZ0Y5zw/QNKfyI//qLFIb43CCgbLyV0aWEYrprBXpX81x9ITGeSLl4",
+      "./src/editionBuilder.js": "sha384-Opj/8OtaiT1HmTd3E41wWxs9IoEp2wxRCGewroXja59kkbUtDu7Mx5ATrpFKIEkL",
       "./src/flacMeta.js": "sha384-eZC48hVfeXBt8jI39Kcgl5b5W50bzD0y2FDiMLd12x02HG8yQ2KFeIQhw+XD6dsO",
-      "./src/foenxyz.js": "sha384-HEdWtwr4x1s0yIJHpqeshJby9HxZNddjd6b/jxxHW3bDiPKgFR2PEKzAh5LLmRwO",
+      "./src/foenxyz.js": "sha384-A3qGVYzKuSpQRdWvJviDKsS6Laemya4ZlHAg2AYPZEDWdqYhVpNyrco7nNmbKahP",
       "./src/foenxyzBuilder.js": "sha384-+SLGPJWCiFB2/jkLMla4ocXBK4q1FVUt1WnE32fp2m7U6VA6TOc+Y30XYOx2ho+d",
       "./src/foenxyzWalk.js": "sha384-NAGV1rZjkga1kiXYsml0CZLWXMDUvEf2JuRU+tz1MB6tt3jmEdBCHYhQtNoMT3pn",
       "./src/id3.js": "sha384-M2ACICavnBLqUHzi5dqiyg2P7IHwAz3vEaz3RIbMCTyYzw06HJah8LLqTXG0b5yG",
@@ -1323,10 +1323,10 @@
   <link rel="modulepreload" href="./src/contentCrypto.js" integrity="sha384-Cq8Xlv/wTXhzfF0QvOIiCc12AgwLW8un1sxuxKXNkSWa6hXRVPONdC9grMtpE+IR">
   <link rel="modulepreload" href="./src/cosign.js" integrity="sha384-fM2Aj5qWgYqlYRftgsnsA+TFeuehlRa+uFNKj7SvhaUYcVHzYszUZ2tKq0Gf/VFI">
   <link rel="modulepreload" href="./src/covenant.js" integrity="sha384-GKsUquvotzHfKysP6emoyiCwKxeITSvXDR6AAeZyY53Ukebo3HAPoIOWgFGOojxL">
-  <link rel="modulepreload" href="./src/discussion.js" integrity="sha384-VyRFMslTQQvLXQ/MTpEv5VjvVILk9o/DfGrWewATm6JzohhgIEm1OxL9FzhUGj9M">
-  <link rel="modulepreload" href="./src/editionBuilder.js" integrity="sha384-jvv1PsXzVExPATHoKXZV/c/GR+1wEV2zxvaw7K/6uS1wCCQ6ueiYD0WfQfEhulN/">
+  <link rel="modulepreload" href="./src/discussion.js" integrity="sha384-Lims+a5ir5AZ0Y5zw/QNKfyI//qLFIb43CCgbLyV0aWEYrprBXpX81x9ITGeSLl4">
+  <link rel="modulepreload" href="./src/editionBuilder.js" integrity="sha384-Opj/8OtaiT1HmTd3E41wWxs9IoEp2wxRCGewroXja59kkbUtDu7Mx5ATrpFKIEkL">
   <link rel="modulepreload" href="./src/flacMeta.js" integrity="sha384-eZC48hVfeXBt8jI39Kcgl5b5W50bzD0y2FDiMLd12x02HG8yQ2KFeIQhw+XD6dsO">
-  <link rel="modulepreload" href="./src/foenxyz.js" integrity="sha384-HEdWtwr4x1s0yIJHpqeshJby9HxZNddjd6b/jxxHW3bDiPKgFR2PEKzAh5LLmRwO">
+  <link rel="modulepreload" href="./src/foenxyz.js" integrity="sha384-A3qGVYzKuSpQRdWvJviDKsS6Laemya4ZlHAg2AYPZEDWdqYhVpNyrco7nNmbKahP">
   <link rel="modulepreload" href="./src/foenxyzBuilder.js" integrity="sha384-+SLGPJWCiFB2/jkLMla4ocXBK4q1FVUt1WnE32fp2m7U6VA6TOc+Y30XYOx2ho+d">
   <link rel="modulepreload" href="./src/foenxyzWalk.js" integrity="sha384-NAGV1rZjkga1kiXYsml0CZLWXMDUvEf2JuRU+tz1MB6tt3jmEdBCHYhQtNoMT3pn">
   <link rel="modulepreload" href="./src/id3.js" integrity="sha384-M2ACICavnBLqUHzi5dqiyg2P7IHwAz3vEaz3RIbMCTyYzw06HJah8LLqTXG0b5yG">
@@ -1362,7 +1362,7 @@
   <link rel="modulepreload" href="./vendor/noble-hashes/pbkdf2.js" integrity="sha384-WO4WbsYHGdJIcIXS/DJ+onOMytASrP5MvrN1GxVSH1X6agi0co4mv/3M0ddU3KSR">
   <link rel="modulepreload" href="./vendor/noble-hashes/sha2.js" integrity="sha384-YXgpTrphhgj/WMtfF9PcPZQOE57vqATkv4wTjdFflOBTMR5ro2T6S/MkCc9vVH5q">
   <link rel="modulepreload" href="./vendor/noble-hashes/utils.js" integrity="sha384-YFMR8BWPimRHARZs0bAtgjKOWPQL0ND/lZk6QwHVzhzx71FWSqzQb1ToPgVtqapB">
-  <script type="module" src="./src/app.js" integrity="sha384-unfOniAMDh48issT1Rm23v+j/rszpGF/YcJLVi64bmprxwk9z7V7CFelB5pwVGnO"></script>
+  <script type="module" src="./src/app.js" integrity="sha384-U506I4OWFytG1U630mqhFkhD1vhcbA+E2bRWkLUmhYgvRVmtk0fqtptTyn/WUkdP"></script>
   <script src="./src/startcheck.js" integrity="sha384-6JoX8USB9TaeIj9bC+MU35L+p2R8+ovUHt1VIaQ4pZMRY3PaA/alyFU2y8c/uKYj"></script>
 </body>
 </html>

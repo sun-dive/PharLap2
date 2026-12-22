@@ -6,7 +6,10 @@
  * copies do: closed at first, a row for each copy with its own buttons, open still when the wallet draws again. Gift
  * links, from a card's 🎁 Gift: an egg's made, recovered from the chain, one claimed by a friend, the rest reclaimed; an
  * egg's and a bird's opened in this wallet and claimed with 🎁 Claim, paid by the link alone; a bird given by a link,
- * its card kept, then taken back; every one of their transactions judged whole. Check Incoming finds one given to this wallet. The
+ * its card kept, then taken back; every one of their transactions judged whole. Messaging, as a collection's copies have it:
+ * a Threads room for each egg family held, an egg's line back through the bird that laid its family to the genesis egg, a
+ * post and its trail up the line; for the family's owner 📤 laid by you, 📣 Broadcast, 👥 Buyers, its egg sales in the Sales
+ * tab, Updates and 📣 everyone; each post judged whole. Check Incoming finds one given to this wallet. The
  * collection views (combine as an EP, publishers' updates) leave them out, and no request names one as a collection.
  *
  * Headless Chromium, a fresh profile, every outside host unresolvable. BananaBlocks, which the wallet asks first, and
@@ -45,11 +48,12 @@ const shotsAt = process.argv.indexOf('--shots')
 const SHOTS = shotsAt > 0 ? resolve(process.argv[shotsAt + 1]) : null
 
 const linked = mkdtempSync(join(tmpdir(), 'fxw-'))
-for (const m of ['foenxyz', 'foenxyzBuilder', 'tokenCodec', 'foenxyzWalk']) await link({ entryPoints: [join(ROOT, 'src', `${m}.js`)], outfile: join(linked, `${m}.mjs`) })
+for (const m of ['foenxyz', 'foenxyzBuilder', 'tokenCodec', 'foenxyzWalk', 'discussion']) await link({ entryPoints: [join(ROOT, 'src', `${m}.js`)], outfile: join(linked, `${m}.mjs`) })
 const F = await import(pathToFileURL(join(linked, 'foenxyz.mjs')).href)
 const B = await import(pathToFileURL(join(linked, 'foenxyzBuilder.mjs')).href)
 const TC = await import(pathToFileURL(join(linked, 'tokenCodec.mjs')).href)
 const W = await import(pathToFileURL(join(linked, 'foenxyzWalk.mjs')).href)
+const DS = await import(pathToFileURL(join(linked, 'discussion.mjs')).href)
 rmSync(linked, { recursive: true, force: true })
 
 // ── the network, as this test answers it ──────────────────────────────────────────────────────────────────────────
@@ -111,6 +115,10 @@ function wocAnswers(p, method, body, json, sent) {
   if ((m = /^\/block\/height\/(\d+)$/.exec(p)) && heights.has(Number(m[1]))) return json(heights.get(Number(m[1])))
   if ((m = /^\/address\/(\w+)\/unspent\/all$/.exec(p)) && m[1] === walletAddress) return json({ result: coins })
   if ((m = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(p))) return raw.has(m[1]) ? { status: 200, body: raw.get(m[1]), type: 'text/plain' } : { status: 404, body: '' }
+  if ((m = /^\/tx\/([0-9a-f]{64})\/out\/(\d+)\/hex$/.exec(p))) {
+    const o = raw.has(m[1]) ? Tx.parse(raw.get(m[1])).outputs[Number(m[2])] : null
+    return o != null ? { status: 200, body: toHex(o.script), type: 'text/plain' } : { status: 404, body: '' }
+  }
   if ((m = /^\/address\/(\w+)\/confirmed\/history$/.exec(p))) return json({ result: m[1] === walletAddress ? history : (addrHistory.get(m[1]) ?? []) })
   if ((m = /^\/address\/(\w+)\/history$/.exec(p)) && addrHistory.has(m[1])) return json(addrHistory.get(m[1]))
   if (/^\/address\/\w+\/(unconfirmed\/history|unspent\/all|unconfirmed\/unspent)$/.test(p)) return json({ result: [] })
@@ -941,7 +949,7 @@ try {
   raw.set(fund15.txid(), fund15.hex())
   unspent.set(hashOf(eggVoucher.lockingScript()), [{ tx_hash: fund15.txid(), tx_pos: 0, value: eggEach, height: 980003 }])
   const eggLink15 = (n) => `${BASE}?gift=${n}#fx=${eggTx15.txid()}:0&g=${eggVoucher.toWif()}`
-  const modalButtons = () => ev("[...document.querySelectorAll('#tokenModalBody .fx-token button')].map(b => b.dataset.action ?? b.dataset.spend).join(' ')")
+  const modalButtons = () => ev("[...document.querySelectorAll('#tokenModalBody .fx-token .actions button')].map(b => b.dataset.action ?? b.dataset.spend).join(' ')")
   const claimIt = async (since) => {
     replies = [{ accept: true }]
     await ev("document.querySelector('#tokenModalBody button[data-action=\"claim\"]').click(), 1")
@@ -1044,6 +1052,138 @@ try {
     const v = judged([caseOf(gave16, 0, myBird16.lockHex, 1), ...gave16.inputs.slice(1).map((x, k) => caseOf(gave16, 1 + k, walletLock, COIN16.value)),
       caseOf(back16, 0, toHex(gave16.outputs[0].script), 1), caseOf(back16, 1, toHex(voucher16.lockingScript()), each16)])
     ok(v.every(x => x.ok), `★★★ the bird given by a link and taken back, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  console.log("17 · Threads: a room for each egg family held; an egg's line back through the bird that laid its family, to the genesis egg")
+  const GEN = Signer.fromPrivateKey(new Uint8Array(32).fill(50)), LAYER = Signer.fromPrivateKey(new Uint8Array(32).fill(51))
+  const FC = W.FOENXYZ_COLLECTION
+  const p2pkhOf = (h160) => toHex(Uint8Array.from([0x76, 0xa9, 0x14, ...h160, 0x88, 0xac]))
+  let nCoin17 = 0
+  const spend17 = async (spend, token, key, o = {}) => {
+    const r = await B.buildFoenxyzSpendTx({ spend, token, key, funding: [{ utxo: { txId: sha(`a coin for the messaging test, ${nCoin17++}`), outputIndex: 0, satoshis: 100000, script: '' } }], ...o })
+    raw.set(r.txId, r.tx.hex())
+    return r
+  }
+  const at17 = (r, v) => ({ txId: r.txId, outputIndex: v, satoshis: r.tx.outputs[v].value, lockBytes: r.tx.outputs[v].script })
+  const m17 = minted('the genesis egg of the messaging test', F.foenxyzScript(egg({ owner: GEN.publicKey(), fee: 500, reward: 200, laid: B979.time - 86400 }, GEN.publicKey())))
+  const r17 = await spend17('replicate', { txId: m17.txid(), outputIndex: 0, satoshis: 1, lockBytes: m17.outputs[0].script }, LAYER)
+  let grown17 = await spend17('hatch', at17(r17, 1), LAYER, { header: HEADER, lockTime: B979.time + 2040 })
+  for (let k = 1; k <= 21; k++) grown17 = await spend17('advance', at17(grown17, 0), LAYER, { lockTime: B979.time + 2040 + k * 75600 })
+  const s17 = await spend17('burst', at17(grown17, 0), LAYER, { lockTime: B979.time + 2040 + 21 * 75600, newFee: 700, newReward: 300 })
+  const q17 = await spend17('replicate', at17(s17, 0), LAYER, { newHolderPubKey: walletKey })
+  const g17 = await spend17('replicate', at17(r17, 0), GEN, { newHolderPubKey: walletKey })
+  const heldAt = (label, r, v) => ({ ...record(label, r.tx.outputs[v].script), txId: r.txId, outputIndex: v })
+  const inBirdsFamily = heldAt("the wallet's egg in the bird's family", q17, 1), inGenesisFamily = heldAt("the wallet's egg in the genesis family", g17, 1)
+  const COIN17 = { tx_hash: sha('the coin for the posts'), tx_pos: 0, value: 50000, height: 980000 }
+  coins = [COIN17]
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([inBirdsFamily, inGenesisFamily]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"discussions\"]').click(), 1")
+  const roomNames = () => ev("[...document.querySelectorAll('#discRooms .disc-room-name')].map(e => e.textContent)")
+  ok(await until("document.querySelectorAll('#discRooms .disc-room').length === 2", 20000) &&
+     (await roomNames()).map(n => n.replace(/laid by .*/, 'laid by')).sort().join(' | ') === 'foenxyz · generation 1, laid by | foenxyz · generation 2, laid by',
+     `★ Threads: a room for each family the wallet's eggs are in, the bird's family's and the genesis family's (${(await roomNames()).join(' | ')})`)
+  const enter = async (generation) => {
+    await ev(`[...document.querySelectorAll('#discRooms .disc-room')].find(r => r.textContent.includes('generation ${generation},')).click(), 1`)
+    await until("document.querySelector('#discThread .disc-feed') != null && !/Loading corridor/.test(document.querySelector('#discThread .disc-feed').textContent)", 20000)
+    return ev("[...document.querySelectorAll('#discThread .disc-target option')].map(o => o.textContent)")
+  }
+  const targets17 = await enter(2)
+  ok(targets17.length === 4 && targets17[0] === 'your line' && targets17.slice(1).every(t => t.startsWith('⬆ reply to ')) && !targets17.some(t => t.includes('📣')),
+     `★★ its room: post to its line, or reply up it to each egg's first holder back to the genesis egg: the egg the bird's family came from, its first egg and the genesis egg; no 📣 everyone, the wallet not the family's owner (${targets17.join(' · ')})`)
+  await shotView('threads-room.png')
+  const sent17 = broadcasts.length
+  await ev("(() => { const t = document.querySelector('#discThread'); t.querySelector('.disc-text').value = 'Mine hatched on a full moon'; t.querySelector('.disc-target').value = '0'; t.querySelector('.disc-send').click(); return 1 })()")
+  await until("/^(✅ Posted|Post failed)/.test(document.querySelector('#discThread .disc-status')?.textContent ?? '')", 30000)
+  const post17 = lastSent(sent17)
+  const node17 = [[m17.txid(), 0], [r17.txId, 1], [s17.txId, 0], [q17.txId, 1]]
+  const msg17 = post17 && TC.parseMessageScript(LockingScript.fromBinary(post17.outputs[0].script))
+  const wantDowns = [p2pkhOf(DS.rootDownFeedHash160(s17.txId)), ...node17.slice(0, 3).map(([t, v]) => p2pkhOf(DS.downFeedHash160(FC, t, v)))]
+  ok(post17 != null && msg17?.fields.ref === DS.nodeRef(FC, q17.txId, 1) && toHex(post17.outputs[1].script) === p2pkhOf(DS.nodeFeedHash160(FC, q17.txId, 1)) &&
+     post17.outputs.slice(2, 6).map(o => toHex(o.script)).join() === wantDowns.join() && post17.outputs.slice(1, 6).every(o => o.value === 1) &&
+     toHex(post17.outputs[post17.outputs.length - 1].script) === walletLock,
+     "★★★ posted to its line: the post on its own egg's feed, and a 1-sat trail up the line for those above to find it: the family's owner, the burst egg, the egg the bird hatched from, the genesis egg")
+  if (post17) for (let k = 1; k < 6; k++) unspent.set(hashOf(post17.outputs[k].script), [{ tx_hash: post17.txid(), tx_pos: k, value: 1, height: 0 }])
+  await ev("document.querySelector('#discThread .disc-reload').click(), 1")
+  ok(await until("/Mine hatched on a full moon/.test(document.querySelector('#discThread .disc-feed').textContent) && document.querySelector('#discThread .disc-badge.self') != null", 20000),
+     'read back in its room, marked your line')
+  await ev("document.querySelector('#discThread .disc-back').click(), 1")
+  const targetsG = await enter(1)
+  ok(targetsG.length === 2 && targetsG[0] === 'your line' && /No posts yet/.test(await ev("document.querySelector('#discThread .disc-feed').textContent")),
+     "★ the genesis family's room: its own short line, and the post not in it: the wallet's egg there is a cousin of the posting egg's line, not on it")
+  if (canJudge && post17) {
+    const v = judged([caseOf(post17, 0, walletLock, COIN17.value)])
+    ok(v.every(x => x.ok), `★★ the post the page broadcast, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  console.log("18 · the family's owner: 📤 laid by you, 📣 Broadcast and 👥 Buyers on its eggs, its sales in the Sales tab, 📣 everyone in its room")
+  const BUYER18 = Signer.fromPrivateKey(new Uint8Array(32).fill(52))
+  const own18 = minted("the wallet's own egg", F.foenxyzScript(egg({ owner: walletKey, fee: 400, reward: 100, laid: B979.time - 86400 }, walletKey)))
+  const sold18 = await spend17('replicate', { txId: own18.txid(), outputIndex: 0, satoshis: 1, lockBytes: own18.outputs[0].script }, BUYER18)
+  const kept18 = heldAt("the wallet's own egg, kept", sold18, 0)
+  const COIN18 = { tx_hash: sha('the coin for the announcements'), tx_pos: 0, value: 50000, height: 980000 }
+  coins = [COIN18]
+  history = [{ tx_hash: sold18.txId, height: 980010 }]
+  addrHistory.set(walletAddress, history)
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([kept18, inBirdsFamily]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  const rowOf = (txId, i = 0) => ev(`${cardOf(txId, i)}?.querySelector('.token-publisher')?.textContent.trim() ?? ''`)
+  ok(await until(`${cardOf(kept18.txId)}?.querySelector('button[data-action="buyers"]') != null`, 15000) &&
+     await actionsOn(kept18.txId) === 'gift giftlinks reclaim partner note broadcast buyers' && await rowOf(kept18.txId) === '📤 laid by you',
+     `★ an egg the wallet laid: 📤 laid by you, and 📣 Broadcast and 👥 Buyers after its other buttons, as a publisher's copy has them (${await actionsOn(kept18.txId)})`)
+  const actionsAt = (txId, i) => ev(`[...(${cardOf(txId, i)}?.querySelectorAll('button[data-action]') ?? [])].map(b => b.dataset.action).join(' ')`)
+  ok(/^laid by .+✉ Message$/.test(await rowOf(inBirdsFamily.txId, 1)) && await actionsAt(inBirdsFamily.txId, 1) === 'gift giftlinks reclaim partner note',
+     `an egg another laid: laid by its owner, with ✉ Message, and no owner's buttons (${await rowOf(inBirdsFamily.txId, 1)})`)
+  await ev(`${cardOf(kept18.txId)}.querySelector('button[data-action="buyers"]').click(), 1`)
+  ok(await until("/^1 buyer/.test(document.querySelector('.buyers-status')?.textContent ?? '')", 30000) && await ev("document.querySelectorAll('.buyers-list .buyer-row').length") === 1 &&
+     await ev("document.querySelector('.gift-modal-box .modal-head span').textContent") === '👥 Buyers of foenxyz · generation 1, laid by you',
+     "★★ 👥 Buyers: the one who replicated the wallet's egg, found in the wallet's own history, with ✉ Message")
+  await shotView('owner-buyers.png')
+  await closeWindows()
+  await ev("document.querySelector('.tab[data-tab=\"sales\"]').click(), 1")
+  ok(await until("[...document.querySelectorAll('#salesBody .sales-group-name')].some(e => e.textContent === 'foenxyz · generation 1, laid by you')", 30000) &&
+     /1 sale · 1 buyer · 500 sat/.test(await ev("document.querySelector('#salesBody .sales-group-meta').textContent")) &&
+     await ev("document.querySelector('#salesBody .buyers-list button')?.textContent") === '✉ Message all 1',
+     "★★ the Sales tab: the egg's sale under its family, the owner's fee and the holder's reward both the wallet's, with ✉ Message all")
+  if (SHOTS) { await ev("document.querySelector('#salesBody .sales-group-head').click(), 1"); await shotView('owner-sales.png') }
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  replies = [{ accept: true, text: 'Hatch day is Friday' }]
+  const sent18 = broadcasts.length
+  await ev(`${cardOf(kept18.txId)}.querySelector('button[data-action="broadcast"]').click(), 1`)
+  await until("/^(📣 Announcement published|Broadcast failed|Its line)/.test(document.getElementById('status').textContent)", 30000)
+  const said18 = await statusNow(), cast18 = lastSent(sent18)
+  const castMsg = cast18 && TC.parseMessageScript(LockingScript.fromBinary(cast18.outputs[0].script))
+  ok(/^📣 Announcement published/.test(said18) && castMsg?.fields.ref === own18.txid() && castMsg.recipientPubKeyHex.toLowerCase() === toHex(walletKey) &&
+     await until(`/📣 Hatch day is Friday/.test(${cardOf(kept18.txId)}?.textContent ?? '')`, 10000),
+     `★★ 📣 Broadcast: one announcement keyed by the family, its first egg's birth; on the egg's card at once (${said18})`)
+  if (SHOTS) { await until("document.getAnimations().every(a => a.playState !== 'running')"); await shot('owner-cards.png') }
+  history = [...history, { tx_hash: cast18?.txid() ?? '', height: 980011 }]
+  addrHistory.set(walletAddress, history)
+  await ev("document.querySelector('.tab[data-tab=\"updates\"]').click(), 1")
+  await ev("document.getElementById('btnCheckUpdates').click(), 1")
+  ok(await until("/foenxyz · generation 1, laid by you/.test(document.getElementById('updatesFeed').textContent) && /Hatch day is Friday/.test(document.getElementById('updatesFeed').textContent)", 30000),
+     "Updates: the family's announcement, under its family's name")
+  await ev("document.querySelector('.tab[data-tab=\"discussions\"]').click(), 1")
+  await until("document.querySelectorAll('#discRooms .disc-room').length === 2", 20000)
+  const targetsOwn = await enter(1)
+  ok(targetsOwn.join(' · ') === 'your line · 📣 everyone (family)', `★ the owner's room: 📣 everyone (family), the family's owner alone offered it (${targetsOwn.join(' · ')})`)
+  const sentAll = broadcasts.length
+  await ev("(() => { const t = document.querySelector('#discThread'); t.querySelector('.disc-text').value = 'Welcome, everyone'; t.querySelector('.disc-target').value = '1'; t.querySelector('.disc-send').click(); return 1 })()")
+  await until("/^(✅ Posted|Post failed)/.test(document.querySelector('#discThread .disc-status')?.textContent ?? '')", 30000)
+  const toAll = lastSent(sentAll)
+  ok(toAll != null && TC.parseMessageScript(LockingScript.fromBinary(toAll.outputs[0].script))?.fields.ref === own18.txid() &&
+     toHex(toAll.outputs[1].script) === p2pkhOf(DS.rootFeedHash160(own18.txid())) && toAll.outputs.length === 3,
+     "★★ 📣 everyone: the post on the family's own feed, which every egg and bird of the family reads, and no trail")
+  if (toAll) unspent.set(hashOf(toAll.outputs[1].script), [{ tx_hash: toAll.txid(), tx_pos: 1, value: 1, height: 0 }])
+  await ev("document.querySelector('#discThread .disc-reload').click(), 1")
+  ok(await until("/Welcome, everyone/.test(document.querySelector('#discThread .disc-feed').textContent)", 20000) &&
+     await ev("[...document.querySelectorAll('#discThread .disc-post .disc-badge')].map(b => b.textContent).join(' ')") === '👑 owner 📣 everyone',
+     "read back in the family's room: marked 📣 everyone, its author 👑 the family's owner")
+  await shotView('owner-room.png')
+  if (canJudge && cast18 && toAll) {
+    const v = judged([caseOf(cast18, 0, walletLock, COIN18.value), caseOf(toAll, 0, walletLock, cast18.outputs[cast18.outputs.length - 1].value)])
+    ok(v.every(x => x.ok), `★★ the announcement and the post to everyone, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
   }
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)

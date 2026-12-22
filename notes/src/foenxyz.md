@@ -159,3 +159,14 @@ written in its place by the design's names (a replication's new egg: `holder` an
 covenant works out for itself when the spend is judged, and must match it byte for byte. Throws when the script is
 not a token this wallet reads, a name is not a field, two fields sharing one place are both changed, a value does not fit, or
 the result would not read back as a token.
+
+## foenxyzCopyKey
+
+```ts
+export const foenxyzCopyKey = (lockBytes: Uint8Array): string =>
+```
+
+An egg's copy key: its script, hex, with its holder and its birth left out. Every copy of one egg has the same
+key, since a replication changes only those two, so the key names the family: the wallet groups copies by it, and
+the Sales tab and 👥 Buyers find a family's sales by it.
+

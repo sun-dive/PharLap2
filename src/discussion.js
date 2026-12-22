@@ -8,6 +8,8 @@ import { hexBytes, hexOf, utf8Bytes, sha256Bytes, hash160Bytes } from './bytes.j
 import { parseEditionScript, p2pkhScript } from './covenant.js'
 import { buildMessageScript, parseMessageScript } from './tokenCodec.js'
 import { buildEnvelope, openPublicEnvelope } from './messageCodec.js'
+import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
+import { tokenOutputsOf } from './foenxyzWalk.js'
 import { wocScriptHash } from './editionBuilder.js'
 import {
   PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding, addFunding, signFunding, UNLOCK_P2PKH,
@@ -82,6 +84,45 @@ export async function walkNodeAncestors(
   return nodes
 }
 
+const bornOf = (s, txId) => (s.born.every((b) => b === 0) ? txId : toHex(Uint8Array.from(s.born).reverse()))
+
+async function foenxyzAt(provider, txId, vout) {
+  try { return parseFoenxyzScript((await provider.getSourceTransaction(txId)).outputs[vout]?.script ?? new Uint8Array(0)) } catch { return null }
+}
+
+export async function walkFoenxyzAncestors(provider, txId, vout, maxHops = MAX_WALK_HOPS) {
+  const nodes = []
+  let familyId = null
+  const s = await foenxyzAt(provider, txId, vout)
+  if (s == null) return { familyId, nodes, complete: false }
+  let birth = bornOf(s, txId)
+  const seen = new Set()
+  for (let hop = 0; hop < maxHops && !seen.has(birth); hop++) {
+    seen.add(birth)
+    let tx
+    try { tx = await provider.getSourceTransaction(birth) } catch { break }
+    const input = tx.inputs.find((i) => tokenOutputsOf(tx, wireToTxid(i.txid), i.vout).length > 0)
+    const copied = input != null && tokenOutputsOf(tx, wireToTxid(input.txid), input.vout).includes(1)
+    const at = copied ? 1 : 0
+    const egg = parseFoenxyzScript(tx.outputs[at]?.script ?? new Uint8Array(0))
+    if (egg?.phase !== FOENXYZ_PHASE.EGG) break
+    nodes.unshift({ birthTxId: birth, birthVout: at, ownerPubKeyHex: toHex(egg.holder), isGenesis: input == null })
+    if (input == null) return { familyId: familyId ?? birth, nodes, complete: true }
+    const parentTxId = wireToTxid(input.txid)
+    if (copied) {
+      const kept = parseFoenxyzScript(tx.outputs[0]?.script ?? new Uint8Array(0))
+      if (kept == null) break
+      birth = bornOf(kept, parentTxId)
+      continue
+    }
+    const bird = await foenxyzAt(provider, parentTxId, input.vout)
+    if (bird?.phase !== FOENXYZ_PHASE.PHOENIX) break
+    familyId ??= birth
+    birth = bornOf(bird, parentTxId)
+  }
+  return { familyId, nodes, complete: false }
+}
+
 export async function postToNodeFeed(
   provider, key,
   params,
@@ -146,15 +187,11 @@ export async function scanNodeFeed(provider, feedHash160, wantRef) {
   return posts
 }
 
-export async function resolveCorridor(
-  provider,
-  startTxId, startVout, collectionId,
-) {
-  const ancestors = await walkNodeAncestors(provider, startTxId, startVout, collectionId)
+export function corridorOf(ancestors, collectionId, rootId = collectionId) {
   const out = [{
-    birthTxId: collectionId, birthVout: -1, ownerPubKeyHex: '', isGenesis: false,
-    feedHash160: rootFeedHash160(collectionId), downHash160: rootDownFeedHash160(collectionId),
-    ref: collectionId, isRoot: true, isSelf: false,
+    birthTxId: rootId, birthVout: -1, ownerPubKeyHex: '', isGenesis: false,
+    feedHash160: rootFeedHash160(rootId), downHash160: rootDownFeedHash160(rootId),
+    ref: rootId, isRoot: true, isSelf: false,
   }]
   ancestors.forEach((n, i) => out.push({
     ...n, feedHash160: nodeFeedHash160(collectionId, n.birthTxId, n.birthVout),
@@ -164,11 +201,21 @@ export async function resolveCorridor(
   return out
 }
 
+export async function resolveCorridor(
+  provider,
+  startTxId, startVout, collectionId,
+) {
+  return corridorOf(await walkNodeAncestors(provider, startTxId, startVout, collectionId), collectionId)
+}
+
 export async function readCorridor(
   provider, startTxId, startVout, collectionId,
   opts = {},
 ) {
-  const nodes = await resolveCorridor(provider, startTxId, startVout, collectionId)
+  return readCorridorNodes(provider, await resolveCorridor(provider, startTxId, startVout, collectionId), opts)
+}
+
+export async function readCorridorNodes(provider, nodes, opts = {}) {
   const byTx = new Map()
   const add = (p, node) => { if (!byTx.has(p.txId)) byTx.set(p.txId, { ...p, node }) }
   for (const node of nodes) for (const p of await scanNodeFeed(provider, node.feedHash160, node.ref)) add(p, node)

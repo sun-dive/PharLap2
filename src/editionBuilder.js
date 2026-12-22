@@ -24,6 +24,7 @@ import {
 import { encodeTokenRules, buildNoteScript, RESTRICTION_REPLICABLE, RESTRICTION_ENCRYPTED, RESTRICTION_COMPRESSED } from './tokenCodec.js'
 import { compressIfSmaller } from './compress.js'
 import { readNoteFromTx, noteHasContent } from './sellerNote.js'
+import { parseFoenxyzScript, foenxyzCopyKey, FOENXYZ_PHASE } from './foenxyz.js'
 import { newContentKey, newKeySalt, encryptContent, wrapContentKey } from './contentCrypto.js'
 
 function pubKeyBytes(key) {
@@ -618,11 +619,27 @@ export async function scanIncomingEditions(
   return found
 }
 
+function editionBuyerOf(script, collectionId, want) {
+  const ed = parseEditionScript(LockingScript.fromBinary(script))
+  if (ed == null || ed.tx1RefHex !== collectionId) return null
+  if (hexOf(ed.terms.publisherPubKeyHash).toLowerCase() !== want) return null
+  if (hexOf(hash160Bytes(hexBytes(ed.ownerPubKeyHex))).toLowerCase() === want) return null
+  return ed.ownerPubKeyHex
+}
+
+function eggBuyerOf(script, family) {
+  const s = parseFoenxyzScript(script)
+  if (s?.phase !== FOENXYZ_PHASE.EGG || foenxyzCopyKey(script) !== family) return null
+  const buyer = hexOf(s.holder).toLowerCase()
+  return buyer === hexOf(s.owner).toLowerCase() ? null : buyer
+}
+
 export async function scanCollectionBuyers(
   provider,
   params,
 ) {
-  const want = params.publisherPubKeyHashHex.toLowerCase()
+  const want = params.publisherPubKeyHashHex?.toLowerCase()
+  const family = params.foenxyzLockHex != null ? foenxyzCopyKey(hexBytes(params.foenxyzLockHex)) : null
   const cap = params.maxTxs ?? 400
   const candidates = new Map()
   let capped = false
@@ -643,20 +660,38 @@ export async function scanCollectionBuyers(
     try { tx = await provider.getSourceTransaction(txId) } catch { continue }
     const replica = tx.outputs[1]
     if (replica == null) continue
-    const ed = parseEditionScript(LockingScript.fromBinary(replica.script))
-    if (ed == null || ed.tx1RefHex !== params.collectionId) continue
-    if (hexOf(ed.terms.publisherPubKeyHash).toLowerCase() !== want) continue
-    const buyerBytes = hexBytes(ed.ownerPubKeyHex)
-    if (hexOf(hash160Bytes(buyerBytes)).toLowerCase() === want) continue
-    const k = ed.ownerPubKeyHex.toLowerCase()
+    const buyerHex = family != null ? eggBuyerOf(replica.script, family) : editionBuyerOf(replica.script, params.collectionId, want)
+    if (buyerHex == null) continue
+    const k = buyerHex.toLowerCase()
     const h = blockHeight || 0
     const rec = byBuyer.get(k)
     if (rec != null) { rec.count++; if (h) { rec.lastHeight = Math.max(rec.lastHeight, h); rec.firstHeight = rec.firstHeight ? Math.min(rec.firstHeight, h) : h } }
-    else byBuyer.set(k, { pubKeyHex: ed.ownerPubKeyHex, count: 1, firstHeight: h, lastHeight: h })
+    else byBuyer.set(k, { pubKeyHex: buyerHex, count: 1, firstHeight: h, lastHeight: h })
   }
   params.onProgress?.(entries.length, entries.length)
   const buyers = [...byBuyer.values()].sort((a, b) => (b.lastHeight || Infinity) - (a.lastHeight || Infinity))
   return { buyers, scanned: entries.length, capped }
+}
+
+async function eggSaleOf(provider, txId, hex1, me, cap) {
+  let copy
+  try { copy = parseFoenxyzScript(hexBytes(hex1)) } catch { return null }
+  if (copy?.phase !== FOENXYZ_PHASE.EGG) return null
+  const buyer = hexOf(copy.holder).toLowerCase(), owner = hexOf(copy.owner).toLowerCase()
+  if (buyer === owner) return null
+  let kept = null
+  try {
+    const hex0 = await provider.getOutputScriptHexCapped(txId, 0, cap)
+    if (hex0 != null && hex0 !== 'oversized') kept = parseFoenxyzScript(hexBytes(hex0))
+  } catch { }
+  const iOwn = owner === me
+  const iSourced = kept != null && hexOf(kept.holder).toLowerCase() === me
+  if (!iOwn && !iSourced) return null
+  return {
+    collectionId: foenxyzCopyKey(hexBytes(hex1)), kind: 'foenxyz', generation: copy.generation, ownerPubKeyHex: owner,
+    sourceBirthTxId: kept == null ? null : hexOf(Uint8Array.from(kept.born).reverse()).toLowerCase(),
+    buyerPubKeyHex: buyer, publisherFeeSats: iOwn ? copy.fee : 0, holderFeeSats: iSourced ? copy.reward : 0,
+  }
 }
 
 export async function scanMySales(
@@ -687,7 +722,11 @@ export async function scanMySales(
     if (hex1 == null || hex1 === 'oversized') continue
     let ed
     try { ed = parseEditionScript(LockingScript.fromHex(hex1)) } catch { continue }
-    if (ed == null) continue
+    if (ed == null) {
+      const sale = await eggSaleOf(provider, txId, hex1, me, OUT_CAP)
+      if (sale != null) sales.push({ txId, height: blockHeight || 0, time: 0, ...sale })
+      continue
+    }
     const buyerHex = ed.ownerPubKeyHex
     const cid = ed.tx1RefHex
     const publisherHash = hexOf(ed.terms.publisherPubKeyHash).toLowerCase()

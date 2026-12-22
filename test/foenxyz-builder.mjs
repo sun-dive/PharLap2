@@ -24,6 +24,8 @@
  *  10 · gift links: an egg's claimed by a replica paid from the link alone, the friend's hatch paid from its change,
  *       their fees measured against what the link holds; a bird's given to the link's key with the claim's sats in its
  *       notice, claimed and taken back; claimFoenxyzGift as the page calls it
+ *  11 · messaging, on the life of 4: each egg's line for its Threads room, birth to birth and through the bird that laid
+ *       its family, to the genesis egg; the corridor it reads; the egg sales the Sales tab and 👥 Buyers find
  *
  *   node test/foenxyz-builder.mjs [jetmora's basic/test/spend-sv.php]
  */
@@ -38,6 +40,7 @@ import { Signer } from '../impl/js/signer.mjs'
 import { Tx, preimage, dsha256 } from '../impl/js/transaction.mjs'
 import { fromHex, toHex, reversed, readU32LE } from '../impl/js/bytes.mjs'
 import { LockingScript } from '../impl/js/script.mjs'
+import { hash160 } from '../impl/js/bip32.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 let pass = 0, fail = 0
@@ -54,13 +57,15 @@ try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not 
 const judge = (cases) => JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
 
 const tmp = mkdtempSync(join(tmpdir(), 'fxb-'))
-for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress', 'foenxyzWalk']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
+for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress', 'foenxyzWalk', 'discussion', 'editionBuilder']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
 const B = await import(pathToFileURL(join(tmp, 'foenxyzBuilder.mjs')).href)
 const F = await import(pathToFileURL(join(tmp, 'foenxyz.mjs')).href)
 const CB = await import(pathToFileURL(join(tmp, 'collectionBuilder.mjs')).href)
 const TC = await import(pathToFileURL(join(tmp, 'tokenCodec.mjs')).href)
 const Z = await import(pathToFileURL(join(tmp, 'compress.mjs')).href)
 const W = await import(pathToFileURL(join(tmp, 'foenxyzWalk.mjs')).href)
+const DS = await import(pathToFileURL(join(tmp, 'discussion.mjs')).href)
+const EB = await import(pathToFileURL(join(tmp, 'editionBuilder.mjs')).href)
 const tryIt = async (f) => { try { return await f() } catch (e) { return e } }
 
 // ── 1 · THE UNLOCK AND THE FRAME, AS THE COMPILER WRITES THEM ────────────────────────────────────────────────────────
@@ -605,6 +610,55 @@ const built = cases.filter((c) => c.r)
      pending[0].spent.some((o) => o.txId === linkId), "★ claimFoenxyzGift, as the page calls it: the link's coin found by its key, that same claim sent, the change the friend's next coin")
   const none = await tryIt(() => B.claimFoenxyzGift({ ...net, getUnspentByScriptHash: async () => [] }, FRIEND, { giftWif: GIFT.toWif(), token: eggToken }))
   ok(none instanceof Error && none.message === 'This gift has already been claimed.' && sent.length === 1, 'a link already claimed says so, and nothing is sent')
+}
+
+// ── 11 · MESSAGING: AN EGG'S LINE FOR ITS THREADS ROOM, AND THE EGG SALES THE SALES TAB AND 👥 BUYERS FIND ───────────
+{
+  const hx = (b) => (b == null ? '' : Buffer.from(Uint8Array.from(b)).toString('hex'))
+  const keptByD = await build('replicate', null, D, { token: { txId: le.txId, outputIndex: 0, satoshis: le.tx.outputs[0].value, lockBytes: le.tx.outputs[0].script } })
+  const spent = [mint, ...life, keptByD]
+  const all = new Map(spent.map((r) => [r.txId, r.tx]))
+  let read = new Set()
+  const net = { getSourceTransaction: async (id) => { read.add(id); const tx = all.get(id); if (tx == null) throw new Error('no such transaction'); return tx } }
+  const lineOf = async (r, v) => { read = new Set(); const l = await DS.walkFoenxyzAncestors(net, r.txId, v); return { ...l, reads: read.size } }
+  const births = (l) => l.nodes.map((n) => `${n.birthTxId}:${n.birthVout}`).join(' ')
+  const ofE = await lineOf(le, 1), ofD = await lineOf(le, 0), grown = await lineOf(lg, 0), genesis = await lineOf(lr, 0)
+  ok(ofE.complete && births(ofE) === `${mint.txId}:0 ${lr.txId}:1 ${ls.txId}:0 ${le.txId}:1` && ofE.familyId === ls.txId &&
+     ofE.nodes[0]?.isGenesis === true && ofE.nodes.slice(1).every((n) => !n.isGenesis),
+     "★★ E's copy: its line back through D's egg, the bird that laid D's family and the egg B replicated, to the genesis egg; its family D's")
+  ok(ofE.nodes.map((n) => n.ownerPubKeyHex).join() === [A, Bk, D, E].map((k) => toHex(pub(k))).join(), 'each egg on the line named by who held it at its birth: A, B, D, E')
+  ok(ofE.reads <= ofE.nodes.length + 1, `★ one transaction read for each egg on the line, and one for the bird: ${ofE.reads} transactions, for a life of ${life.length} spends`)
+  ok(ofD.complete && births(ofD) === `${mint.txId}:0 ${lr.txId}:1 ${ls.txId}:0` && ofD.familyId === ls.txId, "D's egg, kept by E's replication: the same line, ending at itself")
+  ok(grown.complete && births(grown) === `${mint.txId}:0 ${lr.txId}:1` && grown.familyId === mint.txId, "the bird, fully grown: its egg's line, in the genesis family")
+  ok(genesis.complete && births(genesis) === `${mint.txId}:0` && genesis.familyId === mint.txId, 'the genesis egg: itself alone')
+  const cut = await DS.walkFoenxyzAncestors({ getSourceTransaction: async (id) => { if (id === lr.txId) throw new Error('not answered'); return net.getSourceTransaction(id) } }, le.txId, 1)
+  ok(!cut.complete, 'a line the network could not give whole is not complete, so the wallet walks it again')
+
+  const corridor = (l) => (l.complete ? DS.corridorOf(l.nodes, W.FOENXYZ_COLLECTION, l.familyId) : [])
+  const cE = corridor(ofE), cBird = corridor(grown)
+  ok(cE[0]?.isRoot && hx(cE[0]?.feedHash160) === hx(DS.rootFeedHash160(ls.txId)) && hx(cBird[0]?.feedHash160) === hx(DS.rootFeedHash160(mint.txId)) && cE[0]?.ref === ls.txId,
+     "📣 everyone is the family's: E's room reaches D's family, the bird's the genesis family's")
+  ok(hx(cE[2]?.feedHash160) === hx(cBird[2]?.feedHash160) && hx(cE[2]?.feedHash160) === hx(DS.nodeFeedHash160(W.FOENXYZ_COLLECTION, lr.txId, 1)) && cE[4]?.isSelf && cE.length === 5,
+     "★ B's egg is one room for every line through it: E's corridor and the bird's read the same feed")
+
+  const outHex = (id, i) => { const o = all.get(id)?.outputs[i]; return o == null ? null : toHex(o.script) }
+  const paidTo = (k) => spent.filter((r) => r.tx.outputs.some((o) => toHex(o.script) === toHex(k.lockingScript()))).map((r) => r.txId)
+  const walletOf = (k) => ({
+    getAddressHistory: async () => paidTo(k).map((txId) => ({ txId, blockHeight: 0 })), getUtxos: async () => [],
+    getOutputScriptHexCapped: async (id, i) => outHex(id, i), getSourceTransaction: net.getSourceTransaction, getTxConfirmation: async () => null,
+  })
+  const salesOf = async (k) => (await EB.scanMySales(walletOf(k), { myPubKeyHex: toHex(pub(k)), myHash: toHex(hash160(pub(k))) })).sales
+  const [ofDsales, ofAsales] = [await salesOf(D), await salesOf(A)]
+  ok(ofDsales.length === 1 && ofDsales[0].txId === le.txId && ofDsales[0].kind === 'foenxyz' && ofDsales[0].buyerPubKeyHex === toHex(pub(E)) &&
+     ofDsales[0].publisherFeeSats === 700 && ofDsales[0].holderFeeSats === 300 && ofDsales[0].generation === 2 && ofDsales[0].ownerPubKeyHex === toHex(pub(D)) &&
+     ofDsales[0].sourceBirthTxId === ls.txId && ofDsales[0].collectionId === F.foenxyzCopyKey(le.tx.outputs[1].script),
+     "★★ D's Sales tab: E's replication once, D's fee and reward, its family the copies card's, from the egg D gave links from; D's own replication of its egg no sale")
+  ok(ofAsales.length === 1 && ofAsales[0].buyerPubKeyHex === toHex(pub(Bk)) && ofAsales[0].publisherFeeSats === 500 && ofAsales[0].holderFeeSats === 200 &&
+     ofAsales[0].sourceBirthTxId === mint.txId, "A's: B's replication of the genesis egg, A both its owner and its holder")
+  const buyersOf = async (k, lockBytes) => (await EB.scanCollectionBuyers(walletOf(k), { foenxyzLockHex: toHex(lockBytes) })).buyers.map((b) => b.pubKeyHex)
+  ok((await buyersOf(D, ls.tx.outputs[0].script)).join() === toHex(pub(E)) && (await buyersOf(D, mint.tx.outputs[0].script)).length === 0 &&
+     (await buyersOf(A, mint.tx.outputs[0].script)).join() === toHex(pub(Bk)),
+     "★ 👥 Buyers: D's family, E; the genesis family seen from D's history, no one; from A's, B")
 }
 
 rmSync(tmp, { recursive: true, force: true })

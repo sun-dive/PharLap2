@@ -149,6 +149,58 @@ At `txId = pTxId; vout = pVout`:
 
 step up (continuation if out[0]; to the parent node if out[1])
 
+## bornOf
+
+```ts
+const bornOf = (s: FoenxyzState, txId: string): string =>
+```
+
+A foenxyz token's birth: the transaction it came into existence in. Its `born` field once it has moved; until
+then, the transaction it still sits in.
+
+## foenxyzAt
+
+```ts
+async function foenxyzAt(provider: Pick<WalletProvider, 'getSourceTransaction'>, txId: string, vout: number): Promise<FoenxyzState | null>
+```
+
+The foenxyz token at an output, or null when the output is not one or its transaction cannot be read.
+
+## walkFoenxyzAncestors
+
+```ts
+export async function walkFoenxyzAncestors(
+  provider: Pick<WalletProvider, 'getSourceTransaction'>,
+  txId: string, vout: number, maxHops = MAX_WALK_HOPS,
+): Promise<{ familyId: string | null; nodes: DiscNode[]; complete: boolean }>
+```
+
+A foenxyz egg's or bird's line, the genesis egg first and the token's own egg last: each egg it was copied from,
+and, where its family began at a burst, the bird that burst it, whose line is its egg's, back to the genesis egg.
+It goes birth to birth, one transaction for each egg on the line (and one for each bird that laid a family), not
+one per spend: a replication's output 0 is the egg it copied, carrying that egg's birth. A bird keeps its egg's
+birth, so its line is its egg's. Each node is an egg's birth, named by its holder there.
+
+`familyId` is the birth of the first egg of the token's own family: the burst that laid it, or the mint of the
+genesis egg. `complete` is true only when the walk reached a mint; a line cut short (a transaction not read, or a
+token that is not one) is not complete, so a caller walks it again rather than keeping a part of it.
+
+At `const copied = input != null && tokenOutputsOf(tx, wireToTxid(input.txid), input.vout).includes(1)`:
+
+a replication: the egg born here is its output 1; otherwise (a burst, or a mint with no token input) output 0
+
+At `if (input == null) return { familyId: familyId ?? birth, nodes, complete: true }`:
+
+a mint: the line's end
+
+At `birth = bornOf(kept, parentTxId)`:
+
+the copied egg, kept at output 0, carries its own birth
+
+At `familyId ??= birth`:
+
+a burst: the first egg of a family, laid by the bird its input spends
+
 ## DiscPost
 
 ```ts
@@ -220,6 +272,17 @@ export interface CorridorNode extends DiscNode {
 
 A node in a holder's corridor, with its feed identities resolved (for read + post).
 
+## corridorOf
+
+```ts
+export function corridorOf(ancestors: DiscNode[], collectionId: string, rootId = collectionId): CorridorNode[]
+```
+
+A corridor from a line of nodes: the root first, then each node with its feeds. The nodes' feeds are keyed by
+`collectionId`, the root's by `rootId`, the same unless given. A foenxyz line keys its nodes by the genesis egg's
+collection, so an egg is one feed for every line through it, and its root by the token's family, so 📣 everyone
+reaches that family alone.
+
 ## resolveCorridor
 
 ```ts
@@ -229,7 +292,8 @@ export async function resolveCorridor(
 ): Promise<CorridorNode[]>
 ```
 
-Resolve a holder's full corridor for a collection: the collection root + node ancestors (root→self).
+Resolve a holder's full corridor for a collection: the collection root + node ancestors (root→self), by
+`corridorOf`.
 
 ## readCorridor
 
@@ -240,9 +304,20 @@ export async function readCorridor(
 ): Promise<{ nodes: CorridorNode[]; posts: Array<DiscPost & { node: CorridorNode }> }>
 ```
 
-Read a holder's whole corridor feed for a collection: upstream + own (each node's post feed) PLUS downstream
- (your own downstream channel, where your subtree's posts land). Merged newest-first, tagged per node.
- `opts.rootDownstream` (the publisher) also scans the root's downstream channel = the whole-tree view.
+Read a holder's whole corridor feed for a collection: its corridor resolved, then read by `readCorridorNodes`.
+
+## readCorridorNodes
+
+```ts
+export async function readCorridorNodes(
+  provider: WalletProvider, nodes: CorridorNode[],
+  opts: { rootDownstream?: boolean } = {},
+): Promise<{ nodes: CorridorNode[]; posts: Array<DiscPost & { node: CorridorNode }> }>
+```
+
+Read a corridor's posts: upstream + own (each node's post feed) PLUS downstream (your own downstream channel,
+ where your subtree's posts land). Merged newest-first, tagged per node. `opts.rootDownstream` (the publisher,
+ or a foenxyz family's owner) also scans the root's downstream channel = the whole-tree view.
 
 At `for (const node of nodes) for (const p of await scanNodeFeed(provider, node.feedHash160, node.ref...`:
 
@@ -256,7 +331,7 @@ At `const posts = [...byTx.values()].sort((a, b) => (b.sentAt ?? 0) - (a.sentAt 
 
 newest first
 
-### readCorridor › add
+### readCorridorNodes › add
 
 ```ts
 const add = (p: DiscPost, node: CorridorNode): void =>

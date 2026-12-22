@@ -857,14 +857,36 @@ export interface BuyerRecord {
 }
 ```
 
+## editionBuyerOf
+
+```ts
+function editionBuyerOf(script: Uint8Array, collectionId: string, want: string): string | null
+```
+
+The buyer a replica output names, when it is a copy of this collection under this publisher, and not the
+publisher's own; otherwise null.
+
+## eggBuyerOf
+
+```ts
+function eggBuyerOf(script: Uint8Array, family: string): string | null
+```
+
+The buyer a foenxyz replica names: the new egg's holder, when it is an egg of this family (its copy key, the
+egg with its holder and birth left out) and not its owner's own; otherwise null.
+
 ## scanCollectionBuyers
 
 ```ts
 export async function scanCollectionBuyers(
   provider: WalletProvider,
-  params: { collectionId: string; publisherPubKeyHashHex: string; maxTxs?: number; onProgress?: (done: number, total: number) => void },
+  params: { collectionId?: string; publisherPubKeyHashHex?: string; foenxyzLockHex?: string; maxTxs?: number; onProgress?: (done: number, total: number) => void },
 ): Promise<{ buyers: BuyerRecord[]; scanned: number; capped: boolean }>
 ```
+
+Given `foenxyzLockHex`, an egg of a family this wallet owns, it lists that family's buyers instead: every
+replication of one of its eggs pays the owner's fee to this wallet, and its `out[1]` is the new egg, held by the
+buyer.
 
 List the buyers of a collection you publish — everyone a replica was minted TO, **at point of sale**.
 Every replication pays your publisher fee to your address, so each sale lands in your address history;
@@ -970,6 +992,18 @@ export interface MySales {
 }
 ```
 
+## eggSaleOf
+
+```ts
+async function eggSaleOf(provider: WalletProvider, txId: string, hex1: string, me: string, cap: number): Promise<object | null>
+```
+
+A foenxyz egg's replication as a sale, when its fees reached this wallet: as the egg's owner (the owner's fee),
+or as the holder of the egg copied (`out[0]`, the holder's reward). Its `collectionId` is the family's copy key
+(the egg with its holder and birth left out), so the family's sales group as its eggs' copies do; `kind`,
+`generation` and `ownerPubKeyHex` name the family, and `sourceBirthTxId`, the copied egg's birth, is the context
+its gift links were made under. The owner's own replications are not sales.
+
 ## scanMySales
 
 ```ts
@@ -988,6 +1022,9 @@ were the source (out[0] owner == you). Grouped per collection, buyers deduped wi
 
 Honest limit (as elsewhere): buyers at point of sale; onward transfers aren't visible. Capped to the most
 recent `maxTxs` history txs (unioned with the mempool-aware UTXO set so unconfirmed sales show immediately).
+
+A foenxyz egg's replication is read in the same pass (`eggSaleOf`): its `out[1]` is the new egg, so a
+transaction is read for an edition or an egg at once, and no output twice.
 
 At `} catch {`:
 

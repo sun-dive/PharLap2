@@ -16,7 +16,7 @@ import { analyseCosign, cosignTransaction,  } from './cosign.js'
 import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
-import { parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE } from './foenxyz.js'
+import { parseFoenxyzScript, foenxyzCopyKey, FOENXYZ_PHASE } from './foenxyz.js'
 import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf, claimFoenxyzGift, foenxyzGiftSats } from './foenxyzBuilder.js'
 import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS, FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
@@ -36,7 +36,7 @@ import { verifyTokenLineage, verifyEditionCovenant } from './verify.js'
 import { parseTemplateScript, parseFileScript, parseStorefrontScript, parseLegacyFileScript, decodeTokenRules,  } from './tokenCodec.js'
 import { cachedThumb, thumbResolved, cacheNoThumb, cacheThumbUrl, makeThumb, cachedMime, cacheMime, downscaleToAvatar } from './thumbs.js'
 import { publishProfile, resolveProfile } from './profile.js'
-import { readCorridor, postToNodeFeed,  } from './discussion.js'
+import { readCorridor, readCorridorNodes, corridorOf, walkFoenxyzAncestors, postToNodeFeed } from './discussion.js'
 import { publishConfigBackup, resolveConfigBackup, mergeConfig } from './configBackup.js'
 import { emptyMarkerBackup, updateMarkerBackup, parseMarkerBackup, mergeMarkerBackups, markerTxIds, markerBackupFileName, heldTransactions,  } from './markerBackup.js'
 import { unwrapContentKey, decryptContent } from './contentCrypto.js'
@@ -2830,7 +2830,10 @@ function renderTokens(skipWarm = false) {
   })
   const birds = held.filter(t => t.kind === FOENXYZ)
   renderCollections(host, held.filter(t => t.kind !== FOENXYZ), skipWarm, birds.length > 0)
-  if (birds.length > 0) { fxRecall(birds); host.prepend(foenxyzSectionEl(birds)); void refreshFoenxyzClock(birds); void refreshFoenxyzWalks(birds) }
+  if (birds.length > 0) {
+    fxRecall(birds); host.prepend(foenxyzSectionEl(birds)); void refreshFoenxyzClock(birds); void refreshFoenxyzWalks(birds)
+    if (!isWatchOnly()) resolveAvatarsThen(birds.map(t => fxState(t)).filter(s => s != null).map(s => toHex(s.owner)), () => renderTokens(true))
+  }
 }
 
 const FOENXYZ = 'foenxyz'
@@ -3039,7 +3042,45 @@ function fxFacts(t, s) {
 const fxIdsHtml = (t) => `<div class="mono token-ids">utxo <span class="copy-id" data-copy="${t.txId}" title="${t.txId} — click to copy">${short(t.txId)}</span>:${t.outputIndex}</div>`
 const fxNotesHtml = (t, s) => (t.gifted ? '<div class="state fx-note">🎁 Given by a link, not yet claimed</div>' : '') +
   (t.sellerNote ? `<div class="state fx-note">📝 ${escapeHtml(t.sellerNote)}</div>` : '') +
-  (t.bonusValue && toHex(s.holder) === pubKeyHex ? `<div class="state fx-note">🎁 Bonus: ${escapeHtml(t.bonusValue)}</div>` : '')
+  (t.bonusValue && toHex(s.holder) === pubKeyHex ? `<div class="state fx-note">🎁 Bonus: ${escapeHtml(t.bonusValue)}</div>` : '') +
+  fxLatestHtml(t)
+
+const fxLines = new Map()
+
+function fxLineOf(t) {
+  const key = fxBirthTxId(t, fxState(t))
+  const had = fxLines.get(key)
+  if (had != null) return had.walk
+  const walk = walkFoenxyzAncestors(provider, t.txId, t.outputIndex)
+    .catch(() => ({ familyId: null, nodes: [], complete: false }))
+    .then((line) => { fxLines.set(key, { walk, line }); return line })
+  fxLines.set(key, { walk })
+  return walk
+}
+
+const fxLineNow = (t) => { const s = fxState(t); return s == null ? null : (fxLines.get(fxBirthTxId(t, s))?.line ?? null) }
+const fxFamilyOf = (t) => { const line = fxLineNow(t); return line?.complete ? line.familyId : null }
+function fxRetryLines() { for (const [k, v] of fxLines) if (v.line != null && !v.line.complete) fxLines.delete(k) }
+const fxHolding = () => store.active().filter(t => t.kind === FOENXYZ && !t.gifted && fxState(t) != null)
+const fxFamilyName = (generation, ownerHex) => `foenxyz · generation ${generation}, laid by ${ownerHex === pubKeyHex ? 'you' : displayName(ownerHex).name}`
+
+function fxLatestHtml(t) {
+  const b = latestBroadcast.get(fxFamilyOf(t))
+  return b ? `<div class="state fx-note" style="color:var(--accent)">📣 ${escapeHtml(b.text)}</div>` : ''
+}
+
+function fxOwnerRowEl(s) {
+  const row = document.createElement('div')
+  row.className = 'token-publisher'
+  const pk = toHex(s.owner)
+  if (pk === pubKeyHex) { row.innerHTML = '<span class="muted">📤 laid by you</span>'; return row }
+  row.innerHTML = `<span class="muted">laid by</span> ${nameChip(pk)} `
+  const msg = document.createElement('button')
+  msg.className = 'link-btn'; msg.textContent = '✉ Message'
+  msg.onclick = e => { e.stopPropagation(); onMessagePublisher(pk, fxFamilyName(s.generation, pk)) }
+  row.append(msg)
+  return row
+}
 
 function foenxyzCardEl(t) {
   const s = fxState(t)
@@ -3060,6 +3101,7 @@ function foenxyzCardEl(t) {
       f.lines.map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
       `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>` +
       fxNotesHtml(t, s) + `<div class="state fx-walk">${fxWalkLine(t)}</div>${ids}`
+    body.append(fxOwnerRowEl(s))
     if (!isWatchOnly()) body.append(foenxyzActionsEl(t, s))
   }
   card.append(thumb, body)
@@ -3103,6 +3145,10 @@ function foenxyzActionsEl(t, s) {
     action('♻ Reclaim gifts', 'reclaim', () => void onFxReclaimGifts(t))
     action('🤝 Onboard partner', 'partner', () => void onFxOnboardPartner(t))
     action('📝 Cover note', 'note', () => void onFxCoverNote())
+    if (toHex(s.owner) === pubKeyHex) {
+      action('📣 Broadcast', 'broadcast', () => void onBroadcast(t))
+      action('👥 Buyers', 'buyers', () => void onViewBuyers(t))
+    }
   } else if (held) {
     button('Transfer', 'transfer')
     button('Price', 'price')
@@ -3544,12 +3590,9 @@ function foenxyzTileEl(t) {
 }
 
 const fxOpenGroups = new Set()
-const NO_HOLDER = new Uint8Array(33)
-const NO_BIRTH = new Uint8Array(32)
-
 function fxCopyKey(t) {
   if (fxState(t)?.phase !== FOENXYZ_PHASE.EGG) return fxOutpoint(t)
-  try { return toHex(withFoenxyzFields(hexBytes(t.lockHex), { holder: NO_HOLDER, born: NO_BIRTH })) } catch { return fxOutpoint(t) }
+  try { return foenxyzCopyKey(hexBytes(t.lockHex)) } catch { return fxOutpoint(t) }
 }
 
 function fxGroups(birds) {
@@ -3590,6 +3633,7 @@ function fxGroupCardEl(key, copies, startOpen, remember = true) {
     `<div class="state">${escapeHtml(f.lines[0])}</div>` +
     `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>` +
     `<div class="mono token-ids">${copies.length} copies held</div>`
+  headBody.append(fxOwnerRowEl(s))
   const chev = document.createElement('span')
   chev.className = 'chev'
   chev.textContent = startOpen ? '▾' : '▸'
@@ -5084,14 +5128,22 @@ async function onGetCopy() {
 
 async function onBroadcast(t) {
   const k = requireKey(); if (k == null) return
-  const text = prompt(`Announce to all holders of “${t.collectionName ?? 'this collection'}”.\n\nPublic, one transaction, reaches every current holder. Message:`)
+  let ref = t.collectionId, name = t.collectionName ?? 'this collection'
+  if (t.kind === FOENXYZ) {
+    const s = fxState(t)
+    fxRetryLines()
+    const line = await fxLineOf(t)
+    if (!line.complete) { setStatus('Its line could not be traced back to the genesis egg yet. Try again in a moment.', 'error'); return }
+    ref = line.familyId; name = fxFamilyName(s.generation, toHex(s.owner))
+  }
+  const text = prompt(`Announce to all holders of “${name}”.\n\nPublic, one transaction, reaches every current holder. Message:`)
   if (text == null) return
   const trimmed = text.trim()
   if (!trimmed) { setStatus('Announcement was empty.', 'error'); return }
   setStatus('Publishing announcement to holders…')
   try {
-    const txId = await publishBroadcast(provider, k, t.collectionId, trimmed, getMyAlias())
-    latestBroadcast.set(t.collectionId, { text: trimmed, txId, height: 0 })
+    const txId = await publishBroadcast(provider, k, ref, trimmed, getMyAlias())
+    latestBroadcast.set(ref, { text: trimmed, txId, height: 0 })
     renderTokens()
     setStatusHtml(`📣 Announcement published (${idChip(txId)}). Holders see it when they check Updates.`, 'ok')
   } catch (e) {
@@ -5217,8 +5269,10 @@ function showGiftLinksModal(title, links, opts = {}) {
 }
 
 async function onViewBuyers(t) {
-  if (t.publisherPubKeyHashHex == null) return
-  const title = t.collectionName ?? 'Collection'
+  const fx = t.kind === FOENXYZ
+  if (!fx && t.publisherPubKeyHashHex == null) return
+  const s = fx ? fxState(t) : null
+  const title = fx ? fxFamilyName(s.generation, toHex(s.owner)) : (t.collectionName ?? 'Collection')
   const overlay = document.createElement('div')
   overlay.className = 'modal'
   overlay.innerHTML =
@@ -5282,11 +5336,9 @@ async function onViewBuyers(t) {
   const scan = async () => {
     refreshBtn.disabled = true; listEl.innerHTML = ''; statusEl.textContent = 'Scanning your sales…'
     try {
-      const res = await scanCollectionBuyers(provider, {
-        collectionId: t.collectionId,
-        publisherPubKeyHashHex: t.publisherPubKeyHashHex,
-        onProgress: (done, total) => { statusEl.textContent = `Scanning your sales… ${done}/${total}` },
-      })
+      const onProgress = (done, total) => { statusEl.textContent = `Scanning your sales… ${done}/${total}` }
+      const res = await scanCollectionBuyers(provider, fx ? { foenxyzLockHex: t.lockHex, onProgress }
+        : { collectionId: t.collectionId, publisherPubKeyHashHex: t.publisherPubKeyHashHex, onProgress })
       render(res)
       if (res.buyers.length) resolveAvatarsThen(res.buyers.map(b => b.pubKeyHex), () => { if (document.body.contains(overlay)) render(res) })
     } catch (e) {
@@ -5327,7 +5379,8 @@ async function renderSalesTab(force = false) {
     const res = await scanMySales(provider, { myPubKeyHex: pubKeyHex, myHash: myPubKeyHash(),
       onProgress: (d, t) => { statusEl.textContent = `Scanning your sales… ${d}/${t}` } })
     salesCache = res; salesHeight = height
-    const cids = [...new Set(res.sales.map(s => s.collectionId))]
+    const cids = [...new Set(res.sales.filter(s => s.kind !== FOENXYZ).map(s => s.collectionId))]
+    for (const s of res.sales) if (s.kind === FOENXYZ) salesNames.set(s.collectionId, fxFamilyName(s.generation, s.ownerPubKeyHex))
     await Promise.all(cids.map(async c => { if (!salesNames.has(c)) { try { salesNames.set(c, await resolveCollectionName(c)) } catch { salesNames.set(c, short(c)) } } }))
     paintSales(res, height)
     void fillGiftStats(res, height)
@@ -5423,11 +5476,14 @@ function salesUnified(sales, names) {
 
 async function fillGiftStats(res, height) {
   if (key != null) {
-    const byCid = new Map()
-    for (const s of res.sales) if (s.publisherFeeSats > 0) { const a = byCid.get(s.collectionId) ?? []; a.push(s); byCid.set(s.collectionId, a) }
-    for (const [cid, list] of byCid) {
+    const byContext = new Map()
+    for (const s of res.sales) {
+      const context = s.kind === FOENXYZ ? (s.holderFeeSats > 0 ? s.sourceBirthTxId : null) : (s.publisherFeeSats > 0 ? s.collectionId : null)
+      if (context != null) { const a = byContext.get(context) ?? []; a.push(s); byContext.set(context, a) }
+    }
+    for (const [context, list] of byContext) {
       let hashes
-      try { hashes = await scanVoucherHashes(provider, key, cid) } catch { continue }
+      try { hashes = await scanVoucherHashes(provider, key, context) } catch { continue }
       if (hashes.size === 0) continue
       await Promise.all(list.map(async s => {
         try {
@@ -5450,21 +5506,35 @@ let discAnchor = null
 function discRooms() {
   const seen = new Set(); const rooms = []
   for (const t of store.active()) {
-    if (t.kind !== 'edition' || seen.has(t.collectionId)) continue
-    seen.add(t.collectionId); rooms.push(t)
+    const id = t.kind === 'edition' ? t.collectionId : t.kind === FOENXYZ && !t.gifted && fxState(t) != null ? fxFamilyOf(t) : null
+    if (id == null || seen.has(id)) continue
+    seen.add(id); rooms.push(t)
   }
   return rooms
+}
+
+function discRoomName(t) {
+  if (t.kind !== FOENXYZ) return t.collectionName ?? 'Collection'
+  const s = fxState(t)
+  return fxFamilyName(s.generation, toHex(s.owner))
 }
 
 function renderDiscRooms() {
   const host = $('discRooms'); const thread = $('discThread')
   discAnchor = null; thread.hidden = true; thread.innerHTML = ''; host.hidden = false
+  const tracing = fxHolding().filter(t => fxLineNow(t) == null)
+  if (tracing.length > 0) {
+    void Promise.all(tracing.map(fxLineOf)).then(() => { if (discAnchor == null && $('tab-discussions').classList.contains('is-active')) renderDiscRooms() })
+  }
   const rooms = discRooms()
-  if (rooms.length === 0) { host.innerHTML = '<p class="muted">No discussions yet — hold or publish an edition to join its lineage corridor.</p>'; return }
+  if (rooms.length === 0) {
+    host.innerHTML = tracing.length > 0 ? '<p class="muted">Tracing your eggs’ lines…</p>' : '<p class="muted">No discussions yet — hold or publish an edition to join its lineage corridor.</p>'
+    return
+  }
   host.innerHTML = ''
   for (const t of rooms) {
     const row = document.createElement('button'); row.type = 'button'; row.className = 'disc-room'
-    row.innerHTML = `<span class="disc-room-name">${escapeHtml(t.collectionName ?? 'Collection')}</span><span class="disc-room-meta">enter ▸</span>`
+    row.innerHTML = `<span class="disc-room-name">${escapeHtml(discRoomName(t))}</span><span class="disc-room-meta">enter ▸</span>`
     row.onclick = () => void openDiscRoom(t)
     host.append(row)
   }
@@ -5475,7 +5545,7 @@ async function openDiscRoom(t) {
   const host = $('discRooms'); const thread = $('discThread')
   host.hidden = true; thread.hidden = false
   thread.innerHTML =
-    `<div class="disc-head"><button class="secondary disc-back">← Rooms</button><h3>${escapeHtml(t.collectionName ?? 'Collection')}</h3><button class="secondary disc-reload">🔄</button></div>` +
+    `<div class="disc-head"><button class="secondary disc-back">← Rooms</button><h3>${escapeHtml(discRoomName(t))}</h3><button class="secondary disc-reload">🔄</button></div>` +
     '<div class="disc-compose"><textarea class="disc-text" rows="3" placeholder="Post to your line…"></textarea>' +
     '<div class="disc-compose-row"><label class="muted" style="font-size:12px">Post to <select class="disc-target"></select></label>' +
     '<button class="disc-send">Post</button><span class="disc-status muted" style="font-size:12px"></span></div></div>' +
@@ -5494,15 +5564,23 @@ async function loadDiscThread(t) {
   const statusEl = thread.querySelector('.disc-status')
   sendBtn.disabled = false
   feedEl.innerHTML = '<p class="muted">Loading corridor…</p>'
-  const iAmPublisher = t.publisherPubKeyHashHex === myPubKeyHash()
+  const fx = t.kind === FOENXYZ
+  const s = fx ? fxState(t) : null
+  const iAmPublisher = fx ? toHex(s.owner) === pubKeyHex : t.publisherPubKeyHashHex === myPubKeyHash()
   let result
-  try { result = await readCorridor(provider, t.txId, t.outputIndex, t.collectionId, { rootDownstream: iAmPublisher }) }
-  catch (e) { feedEl.innerHTML = `<p class="muted">Couldn’t load this corridor: ${escapeHtml((e).message)}</p>`; return }
+  try {
+    if (fx) {
+      if (fxLineNow(t)?.complete === false) fxRetryLines()
+      const line = await fxLineOf(t)
+      if (!line.complete) throw new Error('its line could not be traced back to the genesis egg')
+      result = await readCorridorNodes(provider, corridorOf(line.nodes, FOENXYZ_COLLECTION, line.familyId), { rootDownstream: iAmPublisher })
+    } else result = await readCorridor(provider, t.txId, t.outputIndex, t.collectionId, { rootDownstream: iAmPublisher })
+  } catch (e) { feedEl.innerHTML = `<p class="muted">Couldn’t load this corridor: ${escapeHtml((e).message)}</p>`; return }
   const opts = []
   const selfNode = result.nodes.find(n => n.isSelf)
   if (selfNode) opts.push({ node: selfNode, label: 'your line' })
   for (const n of result.nodes) {
-    if (n.isRoot) { if (iAmPublisher) opts.push({ node: n, label: '📣 everyone (collection)' }); continue }
+    if (n.isRoot) { if (iAmPublisher) opts.push({ node: n, label: fx ? '📣 everyone (family)' : '📣 everyone (collection)' }); continue }
     if (!n.isSelf) opts.push({ node: n, label: `⬆ reply to ${displayName(n.ownerPubKeyHex).name}` })
   }
   targetEl.innerHTML = opts.map((o, i) => `<option value="${i}">${escapeHtml(o.label)}</option>`).join('')
@@ -5521,7 +5599,7 @@ async function loadDiscThread(t) {
       setTimeout(() => { if (discAnchor === t) void loadDiscThread(t) }, 900)
     } catch (e) { statusEl.textContent = `Post failed: ${(e).message}`; sendBtn.disabled = false }
   })()
-  const ctx = { nodes: result.nodes, publisherHash: t.publisherPubKeyHashHex?.toLowerCase() }
+  const ctx = { nodes: result.nodes, publisherHash: fx ? hexOf(hash160Bytes(s.owner)).toLowerCase() : t.publisherPubKeyHashHex?.toLowerCase(), family: fx }
   renderDiscFeed(feedEl, result.posts, ctx)
   if (result.posts.length) resolveAvatarsThen(result.posts.map(p => p.authorPubKeyHex), () => { if (discAnchor === t) renderDiscFeed(feedEl, result.posts, ctx) })
 }
@@ -5530,12 +5608,15 @@ function discIdentityBadge(authorPubKeyHex, ctx) {
   const a = authorPubKeyHex.toLowerCase()
   try {
     if (ctx.publisherHash != null && hexOf(hash160Bytes(hexBytes(authorPubKeyHex))) === ctx.publisherHash) {
-      return '<span class="disc-badge creator" title="Verified creator — this key controls the collection’s covenant">👑 creator</span>'
+      return ctx.family
+        ? '<span class="disc-badge creator" title="The family’s owner: laid it, and gets its owner fee">👑 owner</span>'
+        : '<span class="disc-badge creator" title="Verified creator — this key controls the collection’s covenant">👑 creator</span>'
     }
   } catch { }
   const owned = ctx.nodes.find(n => n.ownerPubKeyHex !== '' && n.ownerPubKeyHex.toLowerCase() === a)
   if (owned != null) return owned.isGenesis
-    ? '<span class="disc-badge senior" title="Original holder — owns a genesis copy">🌱 original holder</span>'
+    ? (ctx.family ? '<span class="disc-badge senior" title="The genesis egg’s first holder">🌱 original holder</span>'
+      : '<span class="disc-badge senior" title="Original holder — owns a genesis copy">🌱 original holder</span>')
     : '<span class="disc-badge senior" title="Verified holder in this lineage">✓ holder</span>'
   return ''
 }
@@ -5559,7 +5640,8 @@ function renderDiscFeed(feedEl, posts, ctx) {
 async function onCheckUpdates() {
   const host = $('updatesFeed')
   const held = [...new Set(store.active().filter(t => t.kind !== FOENXYZ).map(t => t.collectionId))]
-  if (held.length === 0) {
+  const eggs = fxHolding()
+  if (held.length === 0 && eggs.length === 0) {
     host.innerHTML = '<p class="muted">No collections held yet — buy or mint an edition to receive publisher updates.</p>'
     return
   }
@@ -5572,6 +5654,20 @@ async function onCheckUpdates() {
       const list = await resolveBroadcasts(provider, info.publisherPubKeyHex, collectionId)
       if (list.length > 0) latestBroadcast.set(collectionId, list[0])
       for (const b of list) feed.push({ ...b, name: info.name, publisherPubKeyHex: info.publisherPubKeyHex })
+    } catch { }
+  }
+  fxRetryLines()
+  const families = new Map()
+  for (const t of eggs) {
+    const line = await fxLineOf(t)
+    if (line.complete && !families.has(line.familyId)) families.set(line.familyId, fxState(t))
+  }
+  for (const [familyId, s] of families) {
+    const owner = toHex(s.owner)
+    try {
+      const list = await resolveBroadcasts(provider, owner, familyId)
+      if (list.length > 0) latestBroadcast.set(familyId, list[0])
+      for (const b of list) feed.push({ ...b, name: fxFamilyName(s.generation, owner), publisherPubKeyHex: owner })
     } catch { }
   }
   feed.sort((a, b) => (b.height || 1e12) - (a.height || 1e12))
@@ -5647,7 +5743,7 @@ async function init() {
   $('btnViewGrid').onclick = () => setNftView('grid')
   $('btnSortRecent').onclick = () => setNftSort('recent')
   $('btnSortPublisher').onclick = () => setNftSort('publisher')
-  $('btnDiscRefresh').onclick = () => { if (discAnchor != null) void loadDiscThread(discAnchor); else renderDiscRooms() }
+  $('btnDiscRefresh').onclick = () => { fxRetryLines(); if (discAnchor != null) void loadDiscThread(discAnchor); else renderDiscRooms() }
   $('btnSales').onclick = () => activateTab('sales')
   $('btnSalesRefresh').onclick = () => void renderSalesTab(true)
   $('tokenModalClose').onclick = () => closeTokenModal()

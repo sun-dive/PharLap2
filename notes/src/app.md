@@ -2420,7 +2420,7 @@ function renderTokens(skipWarm = false): void
 My NFTs: foenxyz eggs and birds in a section of their own above the collections, which show as before
 (renderCollections). The collection code never sees a foenxyz token, so none is fetched or asked about as a
 collection. Before the cards are drawn, proofs kept in this browser are read (fxRecall); after, the walks run behind
-(refreshFoenxyzWalks).
+(refreshFoenxyzWalks), and the families' owners' names and pictures are looked up, as a collection's publisher's are.
 
 At `const held = [...store.active()].sort((a, b) => {`:
 
@@ -2621,8 +2621,48 @@ const fxIdsHtml: (t: StoredToken) => string
 const fxNotesHtml: (t: StoredToken, s: FoenxyzState) => string
 ```
 
-A token's outpoint, click to copy; the cover note it came with, and its bonus, to its holder; and for a bird given by a
-link (`gifted`), that it is not yet claimed. A card and a copy's row in a card of copies show them alike.
+A token's outpoint, click to copy; the cover note it came with, and its bonus, to its holder; for a bird given by a
+link (`gifted`), that it is not yet claimed; and its family's latest 📣 announcement (`fxLatestHtml`), as a
+collection's copy shows its publisher's. A card and a copy's row in a card of copies show them alike.
+
+## fxLines · fxLineOf · fxLineNow · fxFamilyOf · fxRetryLines
+
+```ts
+const fxLines: Map<string, { walk: Promise<Line>; line?: Line }>
+function fxLineOf(t: StoredToken): Promise<{ familyId: string | null; nodes: DiscNode[]; complete: boolean }>
+```
+
+Each egg's and bird's line (`walkFoenxyzAncestors`), by its birth, walked once: a line never changes, and every
+token born in one place shares it. `fxLineNow` is the line once walked, `fxFamilyOf` its family once the walk went
+whole to the genesis egg. A walk that did not (`complete` false) is kept, so nothing asks again on its own, until
+`fxRetryLines` lets it go: 🔄 Refresh in Threads, Check for updates, a 📣 Broadcast or a room's own 🔄.
+
+## fxHolding · fxFamilyName
+
+```ts
+const fxHolding: () => StoredToken[]
+const fxFamilyName: (generation: number, ownerHex: string) => string
+```
+
+The eggs and birds this wallet holds (not those given by a link). A family's name wherever a collection shows its
+own: its generation, and who laid it, *"you"* for this wallet.
+
+## fxLatestHtml
+
+```ts
+function fxLatestHtml(t: StoredToken): string
+```
+
+The latest 📣 announcement from the token's family's owner, once its family is known.
+
+## fxOwnerRowEl
+
+```ts
+function fxOwnerRowEl(s: FoenxyzState): HTMLElement
+```
+
+Who laid the family, as a collection's copy shows its publisher (`publisherRowEl`): *"laid by"* the owner, with
+✉ Message; *"📤 laid by you"* on this wallet's own. A bird shows its egg's owner, the owner of its family.
 
 ## foenxyzCardEl
 
@@ -2631,8 +2671,8 @@ function foenxyzCardEl(t: StoredToken): HTMLElement
 ```
 
 A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), the cover
-note it came with (and its bonus, to its holder), its walk (`fxWalkLine`), its outpoint. A record whose script is not a
-token this wallet reads says so, and nothing else.
+note it came with (and its bonus, to its holder), its walk (`fxWalkLine`), its outpoint, who laid its family
+(`fxOwnerRowEl`). A record whose script is not a token this wallet reads says so, and nothing else.
 
 ## foenxyzActionsEl
 
@@ -2643,7 +2683,8 @@ function foenxyzActionsEl(t: StoredToken, s: FoenxyzState): HTMLElement
 A card's buttons, only those that can be sent now. An egg: Replicate, which anyone may; and for
 the egg's holder, Transfer, Hatch once its block is mined and the network's time has reached the block's less 34
 minutes, Burn, 🎁 Gift, 📥 Gift links and ♻ Reclaim gifts as a collection's copy has them (`onFxGift`, `onFxGiftLinks`,
-`onFxReclaimGifts`), 🤝 Onboard partner (`onFxOnboardPartner`) and 📝 Cover note (`onFxCoverNote`). A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
+`onFxReclaimGifts`), 🤝 Onboard partner (`onFxOnboardPartner`) and 📝 Cover note (`onFxCoverNote`); and on an egg this
+wallet laid, 📣 Broadcast and 👥 Buyers, as a publisher's copy has them (`onBroadcast`, `onViewBuyers`). A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
 the last, Burst once fully grown (stage 21), the network's time past its last advance, Share while it is for sale (it copies the phoenix's buy
 link, `fxBuyLink`), and 🎁 Gift. A bird given by a link and not yet claimed: 📥 Gift link and ♻ Reclaim gift alone. A
 phoenix for sale that someone else holds: Buy. None in a watch-only wallet.
@@ -2832,8 +2873,8 @@ In the grid: its picture, Egg or Phoenix, its generation; it opens its card.
 function fxCopyKey(t: StoredToken): string
 ```
 
-What copies of one egg share: the egg's script with its holder and its birth blanked, so two eggs the same in every
-other field share a key, whatever fields a script carries. A phoenix, or a script this wallet does not read, keys by
+What copies of one egg share: the egg's script with its holder and its birth blanked (`foenxyzCopyKey`), so two eggs
+the same in every other field share a key, whatever fields a script carries. A phoenix, or a script this wallet does not read, keys by
 its own outpoint: each phoenix hatched with its own dice, so it stays its own card, a twin too.
 
 ## fxGroups
@@ -2860,7 +2901,8 @@ function fxGroupCardEl(key: string, copies: StoredToken[], startOpen: boolean, r
 ```
 
 Copies of one egg in one collapsible card, as a collection's copies (`groupCard`): its head what they share (the
-generation and ×N, what a replica pays, the parent's traits, the copies held), then a row for each (`fxCopyRowEl`).
+generation and ×N, what a replica pays, the parent's traits, the copies held, who laid them), then a row for each
+(`fxCopyRowEl`).
 Closed at first. One opened stays open when the wallet draws again (`fxOpenGroups`, by key), since its walks and the
 eggs' birth times redraw it. Opened from the grid, in the card window, it is not remembered.
 
@@ -4313,7 +4355,9 @@ the buttons ghost to "✓ You own a copy" (no accidental second purchase); on ca
 async function onBroadcast(t: StoredToken): Promise<void>
 ```
 
-Publisher: broadcast a public announcement to all holders of a collection (one tx, pull-delivered).
+Publisher: broadcast a public announcement to all holders of a collection (one tx, pull-delivered). On an egg, its
+family's owner announces to the family's eggs and birds alike: the announcement is keyed by the family, its first
+egg's birth (`fxLineOf`).
 
 ## onGiftCopies
 
@@ -4387,7 +4431,8 @@ word them for what they give (an egg's or a bird's), a collection's wording by d
 async function onViewBuyers(t: StoredToken): Promise<void>
 ```
 
-Publisher: scan your address history for sales of this collection and list the buyers (each DM-able).
+Publisher: scan your address history for sales of this collection and list the buyers (each DM-able). On an egg,
+its family's owner: everyone who replicated one of the family's eggs.
 
 ### onViewBuyers › render
 
@@ -4445,7 +4490,8 @@ The pubkey-hash (hex, lc) that a P2PKH input's scriptSig unlocks with — its tr
 async function renderSalesTab(force = false): Promise<void>
 ```
 
-Render the Sales tab. Reuses the last scan unless `force` (or first visit) — the scan is the expensive bit.
+Render the Sales tab. Reuses the last scan unless `force` (or first visit) — the scan is the expensive bit. An egg
+family's sales are named by the family (`fxFamilyName`), not looked up as a collection.
 
 At `void fillGiftStats(res, height)`:
 
@@ -4507,7 +4553,9 @@ async function fillGiftStats(res: MySales, height: number): Promise<void>
 Background: tag EXACTLY which sales were gift claims, then repaint. A claim is funded by one of the
  collection's gift vouchers, so we derive that collection's funded voucher hashes (bounded by how many links
  you ever made) and check each sale's funding input against them — a sweep/reclaim never funds a sale, so it's
- correctly excluded. Only your published collections have your vouchers. Best-effort; skipped when watch-only.
+ correctly excluded. Only your published collections have your vouchers. Best-effort; skipped when watch-only. An
+egg's links are its holder's, made under the egg's birth, so an egg sale is checked when this wallet held the egg
+copied, against the links of that egg.
 
 At `if (hashes.size === 0) continue`:
 
@@ -4550,12 +4598,24 @@ function discRooms(): StoredToken[]
 the held edition whose corridor is currently open
 
 One room per held EDITION collection (corridors are a lineage/replication feature); first held copy anchors it.
+And one per egg family held, once its line is walked (`fxFamilyOf`); its first held egg or bird anchors it.
+
+## discRoomName
+
+```ts
+function discRoomName(t: StoredToken): string
+```
+
+A room's name: its collection's, or its family's (`fxFamilyName`).
 
 ## renderDiscRooms
 
 ```ts
 function renderDiscRooms(): void
 ```
+
+The rooms; the eggs' and birds' lines walked behind, and the rooms drawn again once they all are, while the rooms are
+still shown.
 
 ## openDiscRoom
 
@@ -4573,6 +4633,9 @@ At `sendBtn.disabled = false`:
 
 re-enable on every (re)load — a prior successful post left it disabled
 
+An egg's or bird's room reads its line back to the genesis egg (`fxLineOf`), its nodes keyed by the genesis
+egg's collection and its root by its family (`corridorOf`); the family's owner is its publisher.
+
 At `const opts = []`:
 
 Post targets: your line (self) + reply to any upline; the publisher can also post to everyone (root).
@@ -4589,7 +4652,8 @@ function discIdentityBadge(authorPubKeyHex: string, ctx: { nodes: CorridorNode[]
 ```
 
 Un-spoofable identity badge for a post author, derived from lineage: 👑 creator (author hashes to the
- covenant's publisher key), 🌱 original holder (a genesis node owner), ✓ holder (a resolved corridor owner).
+ covenant's publisher key), 🌱 original holder (a genesis node owner), ✓ holder (a resolved corridor owner). In an
+ egg family's room (`ctx.family`), 👑 owner: the family's owner.
 
 At `} catch {`:
 
@@ -4607,7 +4671,8 @@ function renderDiscFeed(feedEl: HTMLElement, posts: Array<DiscPost & { node: Cor
 async function onCheckUpdates(): Promise<void>
 ```
 
-Holder: pull announcements from the publishers of every collection you hold → newest-first feed.
+Holder: pull announcements from the publishers of every collection you hold → newest-first feed. And from the owner
+of every egg family held, keyed by the family (`fxLineOf`).
 
 At `} catch {`:
 
