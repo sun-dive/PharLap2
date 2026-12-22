@@ -19,6 +19,8 @@
  *   7 · each spend through the wallet's coins, its confirm and its broadcast
  *   8 · the genesis egg, minted as any BRC-226 is (createCollection): its collection first, then the egg, paid from the
  *       first's change; the standard mint's own second transaction unchanged
+ *   9 · a cover note carried by a transfer or a replica, as a BRC-226 collection's is, naming the genesis collection;
+ *       and read back by Check Incoming
  *
  *   node test/foenxyz-builder.mjs [jetmora's basic/test/spend-sv.php]
  */
@@ -49,12 +51,13 @@ try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not 
 const judge = (cases) => JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
 
 const tmp = mkdtempSync(join(tmpdir(), 'fxb-'))
-for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
+for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress', 'foenxyzWalk']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
 const B = await import(pathToFileURL(join(tmp, 'foenxyzBuilder.mjs')).href)
 const F = await import(pathToFileURL(join(tmp, 'foenxyz.mjs')).href)
 const CB = await import(pathToFileURL(join(tmp, 'collectionBuilder.mjs')).href)
 const TC = await import(pathToFileURL(join(tmp, 'tokenCodec.mjs')).href)
 const Z = await import(pathToFileURL(join(tmp, 'compress.mjs')).href)
+const W = await import(pathToFileURL(join(tmp, 'foenxyzWalk.mjs')).href)
 const tryIt = async (f) => { try { return await f() } catch (e) { return e } }
 
 // ── 1 · THE UNLOCK AND THE FRAME, AS THE COMPILER WRITES THEM ────────────────────────────────────────────────────────
@@ -502,6 +505,44 @@ const built = cases.filter((c) => c.r)
   const own = p1 && await CB.buildGenesisTx({ key: HOLDER, tx1Id: p1.txid(), mintCount: 1, stateData: '', outputSats: 1, feePerKb: CB.DEFAULT_FEE_PER_KB,
     funding: [{ utxo: { txId: p1.txid(), outputIndex: p1.outputs.length - 1, satoshis: p1.outputs[p1.outputs.length - 1].value, script: '' } }] })
   ok(own != null && plain.sent[1] === own.tx.hex(), "★ without one, the standard mint's second transaction is buildGenesisTx's, byte for byte")
+}
+
+// ── 9 · A COVER NOTE CARRIED, AS A BRC-226 COLLECTION'S IS (every egg's collection the genesis collection) ──────────
+{
+  const NOTE = { text: 'A copy of the very first egg.', heading: 'The genesis egg', tags: ['foenxyz', 'genesis'], bonusKind: 'code', bonusValue: 'EGG1' }
+  const noteOf = (o) => TC.parseNoteScript(LockingScript.fromBinary(o.script))
+  const given = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER), note: NOTE })
+  const n1 = noteOf(given.tx.outputs[2])
+  ok(given.tx.outputs.length === 4 && given.tx.outputs[1].value === 1 && given.tx.outputs[2].value === 1 && n1 != null &&
+     n1.authorPubKeyHex === toHex(pub(BUYER)) && n1.fields.collectionRef === W.FOENXYZ_COLLECTION && n1.fields.text === NOTE.text &&
+     n1.fields.heading === NOTE.heading && n1.fields.tags.join() === NOTE.tags.join() && n1.fields.bonusKind === 'code' && n1.fields.bonusValue === 'EGG1',
+     '★★ a transfer carries the note after its 1-sat notice: the genesis collection named, the new holder its author, every field kept')
+  const copied = await build('replicate', egg, BUYER, { note: NOTE })
+  const n2 = noteOf(copied.tx.outputs[4])
+  ok(copied.tx.outputs.length === 6 && n2 != null && n2.authorPubKeyHex === toHex(pub(BUYER)) && n2.fields.collectionRef === W.FOENXYZ_COLLECTION &&
+     n2.fields.text === NOTE.text, "★★ a replica carries it after the covenant's four outputs, its new holder its author")
+  const v = judge([given, copied].flatMap((r) => [
+    { tx: r.tx.hex(), input: 0, lock: toHex(r.token.lockBytes), amount: r.token.satoshis, unlock: toHex(r.tx.inputs[0].script) },
+    ...r.tx.inputs.slice(1).map((inp, i) => ({ tx: r.tx.hex(), input: 1 + i, lock: toHex(r.key.lockingScript()), amount: r.funding[i].utxo.satoshis, unlock: toHex(inp.script) })),
+  ]))
+  ok(v.length === 4 && v.every((x) => x.ok), `★★★ both judged whole by jetmora's SV interpreter, the note the spender's own output: ${v.filter((x) => x.ok).length} of ${v.length} inputs`)
+  coins = 0
+  const plain = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER) })
+  coins = 0
+  const blank = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER), note: { text: '  ' } })
+  ok(plain.tx.outputs.length === 3 && blank.tx.hex() === plain.tx.hex(), 'no note, or an empty one: no output for it, the transfer byte for byte as without')
+  const hatched = await build('hatch', toHatch, HOLDER, { header: HEADER, lockTime: L, note: NOTE })
+  ok(hatched.tx.outputs.every((o) => noteOf(o) == null), 'a note rides only a transfer or a replica')
+  const net = {
+    getFullAddressHistory: async () => [{ txId: given.tx.txid(), blockHeight: 0 }],
+    getUtxos: async () => [],
+    getSourceTransaction: async (id) => { if (id === given.tx.txid()) return given.tx; throw new Error('no such transaction') },
+    getUnspentByScriptHash: async (hash) => given.tx.outputs.map((o, i) => ({ o, i })).filter((x) => B.scriptHashOf(x.o.script) === hash)
+      .map((x) => ({ txId: given.tx.txid(), outputIndex: x.i, satoshis: x.o.value, script: '', height: 0 })),
+  }
+  const found = await B.scanIncomingFoenxyz(net, toHex(pub(BUYER)))
+  ok(found.length === 1 && found[0].outputIndex === 0 && found[0].sellerNote?.text === NOTE.text && found[0].sellerNote.heading === NOTE.heading &&
+     found[0].sellerNote.bonusValue === 'EGG1', 'Check Incoming finds the egg with the note given with it')
 }
 
 rmSync(tmp, { recursive: true, force: true })

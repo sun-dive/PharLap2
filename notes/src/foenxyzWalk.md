@@ -23,6 +23,15 @@ The first egg's outpoint, where every walk ends: the genesis egg, minted by the 
 BRC-226 collection's second transaction, its collection `96926d1b…05d65f` (the template, the file, the storefront); an
 egg of generation 1 whose replicas each pay 1 sat to its owner and 1 sat to their holder.
 
+## FOENXYZ_COLLECTION
+
+```ts
+export const FOENXYZ_COLLECTION = '96926d1b…05d65f'
+```
+
+The genesis egg's collection, every egg's and phoenix's: the cover notes of eggs name it, as a BRC-226 copy's name its
+own collection.
+
 ## TOKEN_OUTPUTS
 
 ```ts

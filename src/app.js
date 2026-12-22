@@ -18,7 +18,7 @@ import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
 import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
-import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS } from './foenxyzWalk.js'
+import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS, FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
 import { isBmf, parseBmf, fmtLrcTime } from './bmf.js'
@@ -1456,12 +1456,12 @@ async function onOnboardPartner(t) {
   }
 }
 
-function showPartnerLinkModal(name, link, partnerPubKey) {
+function showPartnerLinkModal(name, link, partnerPubKey, about = null) {
   const overlay = document.createElement('div'); overlay.className = 'modal'
   overlay.innerHTML =
     '<div class="modal-box" style="max-width:520px">' +
     '<div class="modal-head"><span>🤝 Listing partner onboarded</span><button class="secondary pl-close">✕ Close</button></div>' +
-    `<p class="muted" style="font-size:13px;margin:0 0 10px">A copy of “${escapeHtml(name)}” now sits in the wallet you entered — your <b>listing partner</b> (a curation site, or your own listing wallet). Share its link below: every buyer mints their own copy from it, so that wallet <b>collects the reseller fee</b> on each sale, while the <b>publisher fee</b> goes to the collection’s publisher. The copy isn’t used up — it keeps selling.</p>` +
+    `<p class="muted" style="font-size:13px;margin:0 0 10px">${about ?? `A copy of “${escapeHtml(name)}” now sits in the wallet you entered — your <b>listing partner</b> (a curation site, or your own listing wallet). Share its link below: every buyer mints their own copy from it, so that wallet <b>collects the reseller fee</b> on each sale, while the <b>publisher fee</b> goes to the collection’s publisher. The copy isn’t used up — it keeps selling.`}</p>` +
     '<label>Partner listing link</label>' +
     `<div class="row" style="flex-wrap:nowrap;gap:6px"><input class="pl-link mono" readonly value="${escapeHtml(link)}" style="flex:1 1 auto;min-width:0" /><button class="secondary pl-copy">Copy</button><button class="secondary pl-qr">QR</button></div>` +
     `<p class="muted" style="font-size:11px;margin:10px 0 0">Partner key: <span class="mono">${escapeHtml(partnerPubKey)}</span></p>` +
@@ -1955,7 +1955,7 @@ async function onCheckIncoming(opts = {}) {
     for (const b of birds) {
       if (store.add({
         txId: b.txId, outputIndex: b.outputIndex, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: b.lockHex,
-        tokenSats: b.satoshis, ...(b.height ? { heightHint: b.height } : {}),
+        tokenSats: b.satoshis, ...fxNoteFields(b.sellerNote), ...(b.height ? { heightHint: b.height } : {}),
       })) fxAdded++
       else {
         if (store.reactivate(b.txId, b.outputIndex)) fxAdded++
@@ -3054,6 +3054,8 @@ function foenxyzCardEl(t) {
     body.innerHTML = `<div class="token-name">${f.title}</div>` +
       f.lines.map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
       `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>` +
+      (t.sellerNote ? `<div class="state fx-note">📝 ${escapeHtml(t.sellerNote)}</div>` : '') +
+      (t.bonusValue && toHex(s.holder) === pubKeyHex ? `<div class="state fx-note">🎁 Bonus: ${escapeHtml(t.bonusValue)}</div>` : '') +
       `<div class="state fx-walk">${fxWalkLine(t)}</div>${ids}`
     if (!isWatchOnly()) body.append(foenxyzActionsEl(t, s))
   }
@@ -3080,6 +3082,14 @@ function foenxyzActionsEl(t, s) {
     const born = fxBirthTimes.get(fxBirthTxId(t, s))
     if (born != null && fxWhen(born - FX_HATCH_EARLY) == null) button('Hatch', 'hatch')
     button('🔥 Burn', 'burn')
+    for (const [label, action, go] of [['🤝 Onboard partner', 'partner', () => void onFxOnboardPartner(t)], ['📝 Cover note', 'note', () => void onFxCoverNote()]]) {
+      const b = document.createElement('button')
+      b.textContent = label
+      b.className = 'secondary'
+      b.dataset.action = action
+      b.onclick = go
+      actions.append(b)
+    }
   } else if (held) {
     button('Transfer', 'transfer')
     button('Price', 'price')
@@ -3121,16 +3131,17 @@ async function openFxLink(outpoint) {
   history.replaceState(null, '', location.pathname + location.search)
   if (provider == null) return
   activateTab('tokens')
-  setStatus('Reading the phoenix…')
+  setStatus('Reading the link…')
   const [txId, at] = outpoint.split(':')
-  let tip
+  let tip, egg = false
   try {
     const out = (await provider.getSourceTransaction(txId)).outputs[Number(at)]
     const s = out == null ? null : parseFoenxyzScript(out.script)
     if (s == null) { setStatus('That link does not lead to a foenxyz token.', 'error'); return }
+    egg = s.phase === FOENXYZ_PHASE.EGG
     tip = await fxTip({ txId, outputIndex: Number(at), lockHex: toHex(out.script), tokenSats: out.value }, toHex(s.holder))
   } catch (e) { setStatus(`It could not be read: ${(e).message}`, 'error'); return }
-  if (tip == null) { setStatus('That phoenix has left its seller\'s wallet: it was sold or given away.', 'error'); return }
+  if (tip == null) { setStatus(egg ? 'That egg has left its holder\'s wallet.' : 'That phoenix has left its seller\'s wallet: it was sold or given away.', 'error'); return }
   const t = { txId: tip.txId, outputIndex: tip.outputIndex, lockHex: tip.lockHex, tokenSats: tip.tokenSats, kind: FOENXYZ }
   const s = fxState(t)
   showFxCard(t)
@@ -3168,7 +3179,7 @@ function fxAskSats(question, given) {
   return /^\d+$/.test(v) && Number.isSafeInteger(Number(v)) ? Number(v) : NaN
 }
 
-async function onFoenxyzSpend(t, spend) {
+async function onFoenxyzSpend(t, spend, opts = {}) {
   const k = requireKey(); if (k == null) return
   const s = fxState(t); if (s == null) return
   const token = { txId: t.txId, outputIndex: t.outputIndex, satoshis: t.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(t.lockHex) }
@@ -3178,11 +3189,11 @@ async function onFoenxyzSpend(t, spend) {
   let ask
   try {
     if (spend === 'transfer') {
-      const to = val('sendPubKey').toLowerCase()
+      const to = (opts.to ?? val('sendPubKey')).toLowerCase()
       if (!/^0[23][0-9a-f]{64}$/.test(to)) { setStatus("Enter the new holder's public key above (66 hex, starting 02 or 03).", 'error'); return }
       params.newHolderPubKey = hexBytes(to)
-      ask = `Give this ${what} to ${short(to)}?\n\nIt leaves this wallet for theirs${s.price > 0 ? ', and its price goes back to 0' : ''}. ` +
-        'This spends {total} sats from your wallet: a 1-sat notice to them and the network fee.'
+      ask = opts.ask ?? (`Give this ${what} to ${short(to)}?\n\nIt leaves this wallet for theirs${s.price > 0 ? ', and its price goes back to 0' : ''}. ` +
+        'This spends {total} sats from your wallet: a 1-sat notice to them and the network fee.')
     } else if (spend === 'replicate') {
       ask = `Replicate this egg?\n\nYou get a new egg of your own. This spends {total} sats from your wallet: ${sats(s.fee)} to its owner, ` +
         `${sats(s.reward)} to its holder${toHex(s.holder) === pubKeyHex ? ' (you)' : ''}, a ${sats(token.satoshis)} bond for your egg, and the network fee.`
@@ -3228,24 +3239,122 @@ async function onFoenxyzSpend(t, spend) {
           'This spends {total} sats from your wallet, the network fee.'
       }
     }
+    if (spend === 'transfer' || spend === 'replicate') {
+      setStatus('Reading the cover note…')
+      const note = toHex(s.holder) === pubKeyHex ? await noteToPropagate({ ...t, collectionId: FOENXYZ_COLLECTION }) : await fxEchoNote(t)
+      if (note != null && noteHasContent(note)) { params.note = note; ask += ' It carries the cover note, in 1 sat more.' }
+    }
     setStatus(`Preparing the ${FX_NOUN[spend]}…`)
     const r = await spendFoenxyz(provider, k, { ...params, confirmSpend: total => confirm(`${ask.replace('{total}', total.toLocaleString())}\n\nProceed?`) })
     store.markSent(t.txId, t.outputIndex)
+    const kept = fxNoteFields({ text: t.sellerNote, bonusKind: t.bonusKind, bonusValue: t.bonusValue })
     for (const v of r.tokenVouts) {
       const out = r.tx.outputs[v]
       const now = parseFoenxyzScript(out.script)
       if (now != null && toHex(now.holder) === pubKeyHex) {
-        store.add({ txId: r.txId, outputIndex: v, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value })
+        store.add({ txId: r.txId, outputIndex: v, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value,
+          ...(spend === 'replicate' && v === 1 ? fxNoteFields(params.note) : spend === 'burst' ? {} : kept) })
       }
     }
     if (spend === 'buy') $('tokenModal').style.display = 'none'
     renderTokens()
     setStatusHtml(`✅ ${escapeHtml(FX_DONE[spend](params, s))} Tx ${idChip(r.txId)}.`, 'ok')
+    return r
   } catch (e) {
     const msg = (e).message
     if (msg === SPEND_CANCELLED) { setStatus('Cancelled: nothing was spent.'); return }
     setStatus(`The ${FX_NOUN[spend]} failed: ${msg}`, 'error')
   }
+}
+
+function fxNoteFields(note) {
+  return { ...(note?.text ? { sellerNote: note.text } : {}), ...(note?.bonusValue ? { bonusKind: note.bonusKind, bonusValue: note.bonusValue } : {}) }
+}
+
+async function fxEchoNote(t) {
+  try { const n = readNoteFromTx(await provider.getSourceTransaction(t.txId), FOENXYZ_COLLECTION); if (n && noteHasContent(n)) return n } catch { }
+  try { const n = await resolveSellerNote(provider, toHex(fxState(t).holder), FOENXYZ_COLLECTION); if (n && noteHasContent(n)) return n } catch { }
+  return undefined
+}
+
+async function onFxCoverNote() {
+  const k = requireKey(); if (k == null) return
+  const overlay = document.createElement('div'); overlay.className = 'modal'
+  overlay.innerHTML =
+    '<div class="modal-box" style="max-width:520px">' +
+    '<div class="modal-head"><span>📝 Cover note for your eggs</span><button class="secondary fxn-close">✕ Close</button></div>' +
+    '<p class="muted" style="font-size:13px;margin:0 0 10px">Every egg you then transfer, onboard or replicate carries it, as a collection’s copies carry ' +
+    'its cover note. On nft.sale it is the egg’s title, description and tags.</p>' +
+    '<label>Heading</label><input class="fxn-heading" autocomplete="off" />' +
+    '<label>Description</label><textarea class="fxn-text"></textarea>' +
+    '<label>Tags</label><input class="fxn-tags" placeholder="#foenxyz #egg" autocomplete="off" />' +
+    '<label>Bonus</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select class="fxn-kind"><option value="none">No bonus</option>' +
+    '<option value="link">Link</option><option value="code">Code</option></select><input class="fxn-bonus" style="flex:1 1 auto;min-width:0" autocomplete="off" /></div>' +
+    '<div class="row" style="margin-top:10px"><button class="fxn-publish">Publish</button><button class="secondary fxn-refresh" style="display:none">Refresh nft.sale</button></div>' +
+    '<p class="muted fxn-status" style="font-size:12px;margin:8px 0 0">Reading your cover note…</p>' +
+    '</div>'
+  const q = (c) => overlay.querySelector(c)
+  const status = q('.fxn-status')
+  const close = () => overlay.remove()
+  overlay.addEventListener('click', e => { if (e.target === overlay) close() })
+  q('.fxn-close').addEventListener('click', close)
+  document.body.append(overlay)
+  try {
+    const n = await resolveSellerNote(provider, pubKeyHex, FOENXYZ_COLLECTION)
+    if (n && noteHasContent(n)) {
+      q('.fxn-heading').value = n.heading ?? ''
+      q('.fxn-text').value = n.text ?? ''
+      q('.fxn-tags').value = (n.tags ?? []).map(t => '#' + t).join(' ')
+      if (n.bonusKind && n.bonusValue) { q('.fxn-kind').value = n.bonusKind; q('.fxn-bonus').value = n.bonusValue }
+      status.textContent = 'Your cover note now.'
+    } else status.textContent = 'No cover note yet.'
+  } catch { status.textContent = '' }
+  q('.fxn-publish').addEventListener('click', async () => {
+    const text = q('.fxn-text').value.trim(), heading = q('.fxn-heading').value.trim(), tags = parseTagsInput(q('.fxn-tags').value)
+    const kindRaw = q('.fxn-kind').value, bonusValue = q('.fxn-bonus').value.trim()
+    const bonusKind = (kindRaw === 'link' || kindRaw === 'code') ? kindRaw : undefined
+    if (!text && !bonusValue && !heading && tags.length === 0) { status.textContent = 'Add a heading, description, tags, or a bonus first.'; return }
+    if (bonusValue && !bonusKind) { status.textContent = 'Pick a bonus type (link or code).'; return }
+    status.textContent = 'Publishing your note…'
+    try {
+      const txId = await publishSellerNote(provider, k, FOENXYZ_COLLECTION,
+        { text, heading: heading || undefined, tags: tags.length > 0 ? tags : undefined, bonusKind, bonusValue: bonusValue || undefined })
+      status.innerHTML = `Published (${idChip(txId)}). Every egg you send from now on carries it; “Refresh nft.sale” updates the eggs listed there.`
+      q('.fxn-refresh').style.display = ''
+    } catch (e) { status.textContent = `Failed: ${(e).message}` }
+  })
+  q('.fxn-refresh').addEventListener('click', async () => {
+    const btn = q('.fxn-refresh')
+    btn.disabled = true
+    status.textContent = 'Asking nft.sale to refresh…'
+    try {
+      const res = await queuedFetch(`${NFTSALE_ORIGIN}/refresh.php?collection-id=${FOENXYZ_COLLECTION}`)
+      const first = (await res.text()).trim().split('\n')[0]
+      status.textContent = res.ok ? `✓ ${first || 'queued'}: it updates on the next curator run.` : `Refresh failed: ${first || res.status}`
+    } catch (e) {
+      status.textContent = `Refresh request failed (is nft.sale reachable?): ${(e).message}`
+    } finally { btn.disabled = false }
+  })
+}
+
+async function onFxOnboardPartner(t) {
+  if (requireKey() == null) return
+  let partner = pendingListPartner
+  if (!partner) {
+    partner = (prompt('List this egg through a partner wallet.\n\nPaste the PUBLIC KEY (66 hex) of the listing wallet: a curation site’s, such as ' +
+      'nft.sale’s, or your own listing wallet. The egg moves to it, and every copy made from it pays that wallet the holder’s reward.') ?? '').trim().toLowerCase()
+    if (partner === '') return
+    if (!/^0[23][0-9a-f]{64}$/.test(partner)) { setStatus('That isn’t a 33-byte compressed public key (66 hex, starting 02 or 03).', 'error'); return }
+  }
+  const r = await onFoenxyzSpend(t, 'transfer', { to: partner,
+    ask: `List this egg on listing wallet ${short(partner)}?\n\nIt moves there: every copy made from it pays that wallet the holder’s reward, and its ` +
+      'owner the owner’s fee. This spends {total} sats from your wallet: a 1-sat notice to it and the network fee.' })
+  if (r == null) return
+  pendingListPartner = null
+  showPartnerLinkModal('this egg', fxBuyLink({ txId: r.txId, outputIndex: 0 }), partner,
+    'This egg now sits in the wallet you entered: your <b>listing partner</b> (a curation site, or your own listing wallet). Share its link below: ' +
+    'every buyer replicates their own egg from it, so that wallet <b>collects the holder’s reward</b> on each copy, while the <b>owner’s fee</b> goes ' +
+    'to the egg’s owner. The egg isn’t used up: it keeps selling.')
 }
 
 async function onFoenxyzReplicateOutpoint() {

@@ -124,7 +124,9 @@ A spend of a token: `spend`, its name; `token`, `{ txId, outputIndex, satoshis, 
 which pays and, for a signed spend, signs; `funding`, its coins; and as the spend needs them `newHolderPubKey` (a
 replicate's or a buy's new holder, the wallet's own unless given; a transfer's, always given), `lockTime`, `header`,
 `newPrice`, `newFee`, `newReward`. A transfer adds the wallet's 1-sat notice to the new holder at output 1, as Phar Lap
-2's BRC-226 transfer does. `tokenVouts` are the outputs holding a token.
+2's BRC-226 transfer does. With `note` (a cover note with content), a transfer or a replica carries it next, as a BRC-226
+transfer or replica does: a 1-sat note record naming `FOENXYZ_COLLECTION`, its author the new holder; the covenant takes
+it as one of the spender's own outputs. `tokenVouts` are the outputs holding a token.
 
 ## SPEND_BYTES
 
@@ -154,7 +156,8 @@ export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, t
 ```
 
 A spend sent from the wallet (`sendFromWallet`), paying out what it pays: a replica's fee, reward and bond, a buy's
-price, a transfer's 1-sat notice, a burst's one sat more for its egg's bond; the token it spends recorded as spent.
+price, a transfer's 1-sat notice, a burst's one sat more for its egg's bond, and a carried cover note's 1 sat; the token
+it spends recorded as spent.
 
 ## buildFoenxyzMintTx
 
@@ -186,11 +189,12 @@ A script's hash as WhatsOnChain indexes it: SHA-256, its bytes reversed, in hex.
 ## scanIncomingFoenxyz
 
 ```ts
-export async function scanIncomingFoenxyz(provider, pubKeyHex: string, cache?: { scripts, sinceHeight }, extraTxIds = []): Promise<{ txId, outputIndex, lockHex, satoshis, height? }[]>
+export async function scanIncomingFoenxyz(provider, pubKeyHex: string, cache?: { scripts, sinceHeight }, extraTxIds = []): Promise<{ txId, outputIndex, lockHex, satoshis, sellerNote?, height? }[]>
 ```
 
 The foenxyz tokens this wallet holds, found as Phar Lap 2 finds its BRC-226 editions (`scanIncomingEditions`): every
 transaction in its history is read, each output that is a token held by this wallet's key is noted, and each noted
 script asked for where it is unspent. A token's state is in its script, so a script names one state; twins, which
 share one, are each found. One the history shows spent is left out, even where an index still lists it. With `cache` (a check since
-the last), only transactions above `sinceHeight` are read, and the scripts already held are asked for again.
+the last), only transactions above `sinceHeight` are read, and the scripts already held are asked for again. A cover
+note carried in a token's transaction comes with it (`sellerNote`), as with an edition.

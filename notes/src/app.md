@@ -1396,10 +1396,11 @@ consume the one-shot deep-link target
 ## showPartnerLinkModal
 
 ```ts
-function showPartnerLinkModal(name: string, link: string, partnerPubKey: string): void
+function showPartnerLinkModal(name: string, link: string, partnerPubKey: string, about: string | null = null): void
 ```
 
-Show the partner's ready-made listing link (copyable + QR) after onboarding.
+Show the partner's ready-made listing link (copyable + QR) after onboarding. `about`, when given, is what the link
+does in place of a collection's words (an egg's: the holder's reward and the owner's fee).
 
 ## onBurn
 
@@ -1709,7 +1710,7 @@ Find new and moved tokens. LOCAL FIRST: when this wallet has a token backup, onl
 block are read from the wallet's history, plus any it records whose tokens are not in the list; every held edition is
 still checked for where it now is. `full` reads the whole history instead: the fallback with no backup. foenxyz
 tokens are found as editions are: each one in the wallet's history held by this wallet's key, kept if still unspent
-(scanIncomingFoenxyz).
+(scanIncomingFoenxyz), with the cover note it came with.
 
 At `const since = localFirst ? markerBackup.readToHeight - 1 : -1`:
 
@@ -2619,8 +2620,9 @@ advance (21 hours after the last, to stage 21) and its burst (once fully grown, 
 function foenxyzCardEl(t: StoredToken): HTMLElement
 ```
 
-A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), its walk
-(`fxWalkLine`), its outpoint. A record whose script is not a token this wallet reads says so, and nothing else.
+A token's card: an egg or a fire for its picture, its facts, its traits drawn (an egg's are its parent's), the cover
+note it came with (and its bonus, to its holder), its walk (`fxWalkLine`), its outpoint. A record whose script is not a
+token this wallet reads says so, and nothing else.
 
 ## foenxyzActionsEl
 
@@ -2630,7 +2632,7 @@ function foenxyzActionsEl(t: StoredToken, s: FoenxyzState): HTMLElement
 
 A card's buttons, only those that can be sent now. An egg: Replicate, which anyone may; and for
 the egg's holder, Transfer, Hatch once its block is mined and the network's time has reached the block's less 34
-minutes, and Burn. A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
+minutes, Burn, 🤝 Onboard partner (`onFxOnboardPartner`) and 📝 Cover note (`onFxCoverNote`). A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
 the last, Burst once fully grown (stage 21), the network's time past its last advance, and Share while it is for sale (it copies the phoenix's buy
 link, `fxBuyLink`). A phoenix for sale that someone else holds: Buy. None in a watch-only wallet.
 
@@ -2653,7 +2655,7 @@ A buy link opened, at load once the wallet is open, or typed into an open wallet
 address. Its token is read and followed forward while its holder holds it (`fxTip`), so a link shared before the
 holder repriced or advanced the bird still opens it as it is now. Its card is shown (`showFxCard`), with Buy if it is
 for sale, and walked back to the first egg; the card is drawn again when the walk is done. A token that has left its
-holder's wallet (sold or given) says so.
+holder's wallet says so: a phoenix sold or given, an egg gone.
 
 ## fxWalkSays
 
@@ -2675,16 +2677,58 @@ What the status line says once each spend is sent. `FX_NOUN` names each spend in
 ## onFoenxyzSpend
 
 ```ts
-async function onFoenxyzSpend(t: StoredToken, spend: string): Promise<void>
+async function onFoenxyzSpend(t: StoredToken, spend: string, opts: { to?: string, ask?: string } = {}): Promise<{ tx, txId, tokenVouts, changeVout } | undefined>
 ```
 
 A card's button: the spend asked for, through `spendFoenxyz` (the wallet's coins, its confirm, its broadcast), as
-BRC-226's buttons send theirs. A transfer goes to the key typed above My NFTs; a price and a burst's fee and reward
-are asked for. A spend that waits (a hatch, an advance, a burst) states the network's time when it is sent, less a
+BRC-226's buttons send theirs. A transfer goes to the key typed above My NFTs, or to `opts.to` with its own confirm
+`opts.ask`; a price and a burst's fee and reward are asked for. A transfer or a replica carries a cover note as an
+edition's does: from an egg this wallet holds, this wallet's newest for the genesis collection (`noteToPropagate`);
+from someone else's, the note it came with (`fxEchoNote`); its confirm says so. A spend that waits (a hatch, an advance, a burst) states the network's time when it is sent, less a
 second, the time a spend can state and be final at once, so its clock starts when it is sent; a hatch brings the
 header of its egg's block (`getBlockHeaderBytes`). A buy's confirm says what the walk found (`fxWalkSays`), and its
 card's window closes once the buy is sent. Once sent, the token spent is marked sent and each token the spend made for
-this wallet is kept.
+this wallet is kept: a replica with the note it carried, any other with the note its token had (a burst's egg with
+none). It returns what was sent, or nothing.
+
+## fxNoteFields
+
+```ts
+function fxNoteFields(note): { sellerNote?, bonusKind?, bonusValue? }
+```
+
+A cover note as a token record keeps it, as an edition's (`storeEdition`): its text and its bonus.
+
+## fxEchoNote
+
+```ts
+async function fxEchoNote(t: StoredToken): Promise<SellerNote | undefined>
+```
+
+The note someone else's egg came with, for a replica of it to carry, as a BRC-226 buyer's copy carries its seller's:
+the note in the egg's own transaction first, as every egg shares one collection and a wallet may hold many with
+different notes; then its holder's newest.
+
+## onFxCoverNote
+
+```ts
+async function onFxCoverNote(): Promise<void>
+```
+
+📝 Cover note, on the card of an egg this wallet holds: the collection view's cover-note editor for the genesis
+collection (`FOENXYZ_COLLECTION`): heading, description, tags and a bonus, filled with this wallet's newest note, checked
+as `onSaveSellerNote` checks them and published by `publishSellerNote`. Every egg this wallet then transfers, onboards or
+replicates carries it. Refresh nft.sale then asks nft.sale to update the eggs it lists, as a collection's does.
+
+## onFxOnboardPartner
+
+```ts
+async function onFxOnboardPartner(t: StoredToken): Promise<void>
+```
+
+🤝 Onboard partner, on the card of an egg this wallet holds, as a collection's (`onOnboardPartner`): the listing
+wallet's key, the one a listing link brought (`pendingListPartner`) or typed in; the egg transferred to it, carrying the
+cover note; then its link (`fxBuyLink`, the egg where it now is) in the partner's window.
 
 ## onFoenxyzReplicateOutpoint
 

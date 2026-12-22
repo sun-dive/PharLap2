@@ -7,6 +7,7 @@ import { parseFoenxyzScript, FOENXYZ_UNLOCK_PUSHES, foenxyzUnlockPush } from './
 import { verifyMerkleProof } from './tokenProtocol.js'
 
 export const FOENXYZ_GENESIS = 'c5a2785dd4eefc19fdf71a4b42b76214e89977ef4df0eef9f5826b76e1d29735:0'
+export const FOENXYZ_COLLECTION = '96926d1b33bf7e1865250cbdf8f591a5eba92e7882d6318d2c2757536c05d65f'
 const TOKEN_OUTPUTS = { 1: [0, 1], 2: [0], 3: [0], 5: [0], 6: [0], 7: [0], 8: [0] }
 const SPEND_NAME = { 1: 'replication', 2: 'transfer', 3: 'hatch', 4: 'burn', 5: 'price change', 6: 'buy', 7: 'advance', 8: 'burst' }
 const MAX_STEPS = 100000

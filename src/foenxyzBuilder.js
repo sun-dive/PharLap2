@@ -11,6 +11,9 @@ import {
   PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH, getSafeUtxos, selectFunding, spentSats, SPEND_CANCELLED,
 } from './collectionBuilder.js'
 import { foenxyzScript, parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE, FOENXYZ_INPUTS } from './foenxyz.js'
+import { buildNoteScript } from './tokenCodec.js'
+import { readNoteFromTx, noteHasContent } from './sellerNote.js'
+import { FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 
 const { EGG, PHOENIX } = FOENXYZ_PHASE
 const SCOPE = SIGHASH.ALL_FORKID
@@ -123,6 +126,7 @@ const SPENDS = {
 }
 
 const changeScript = (opts) => (opts.changeAddress != null ? scriptForAddress(opts.changeAddress) : opts.key.lockingScript())
+const carriesNote = (opts) => opts.note != null && (opts.spend === 'transfer' || opts.spend === 'replicate') && noteHasContent(opts.note)
 
 export async function buildFoenxyzSpendTx(opts) {
   const kind = SPENDS[opts.spend]
@@ -154,6 +158,9 @@ export async function buildFoenxyzSpendTx(opts) {
   const covenantOutputs = kind.outputs(t)
   tx.outputs.push(...covenantOutputs)
   if (opts.spend === 'transfer') tx.outputs.push(payTo(PHARLAP_OUTPUT_SATS, t.newHolder))
+  if (carriesNote(opts)) {
+    tx.outputs.push({ value: PHARLAP_OUTPUT_SATS, script: Uint8Array.from(buildNoteScript(toHex(t.newHolder), { collectionRef: FOENXYZ_COLLECTION, ...opts.note }).toBinary()) })
+  }
   const changeVout = tx.outputs.length
   tx.outputs.push({ value: 0, script: changeScript(opts) })
 
@@ -203,7 +210,7 @@ export async function spendFoenxyz(provider, key, params) {
     : params.spend === 'buy' ? (s.price ?? 0)
     : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS
     : params.spend === 'burst' ? Math.max(0, s.generation + 1 - params.token.satoshis) : 0
-  return sendFromWallet(provider, params, pays, (funding, feePerKb) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb }),
+  return sendFromWallet(provider, params, pays + (carriesNote(params) ? PHARLAP_OUTPUT_SATS : 0), (funding, feePerKb) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb }),
     [{ txId: params.token.txId, outputIndex: params.token.outputIndex }])
 }
 
@@ -269,7 +276,10 @@ export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds
       const key = `${u.txId}:${u.outputIndex}`
       if (seen.has(key) || spentByRead.has(key)) continue
       seen.add(key)
-      found.push({ txId: u.txId, outputIndex: u.outputIndex, lockHex, satoshis: u.satoshis ?? PHARLAP_OUTPUT_SATS, ...(u.height ? { height: u.height } : {}) })
+      let note = null
+      try { note = readNoteFromTx(await provider.getSourceTransaction(u.txId), FOENXYZ_COLLECTION) } catch { }
+      found.push({ txId: u.txId, outputIndex: u.outputIndex, lockHex, satoshis: u.satoshis ?? PHARLAP_OUTPUT_SATS,
+        ...(note ? { sellerNote: note } : {}), ...(u.height ? { height: u.height } : {}) })
     }
   }
   return found
