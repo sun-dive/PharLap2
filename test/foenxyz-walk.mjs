@@ -64,6 +64,7 @@ function chain(change = {}) {
 const walk = (outpoint, change, script, known) => { const c = chain(change); return W.walkFoenxyz(outpoint, c.deps, { genesis: V.genesis, script, known }).then((r) => ({ ...r, missing: c.missing }), (e) => ({ result: 'threw', reason: e.message, missing: c.missing })) }
 const idOf = (hex) => Tx.parse(hex).txid()
 const [phoenix, theirEgg] = V.walks
+const PS = phoenix.result.steps, ES = theirEgg.result.steps
 const hatchId = phoenix.outpoint.split(':')[0]
 const hatchTx = Tx.parse(V.seen.tx[hatchId])
 const unlock = Script.fromBinary(hatchTx.inputs[0].script)
@@ -91,10 +92,10 @@ for (const w of V.walks) {
   ok(r.result === w.result.result && r.steps === w.result.steps && r.missing.length === 0,
      `${w.outpoint.slice(0, 10)}…:${w.outpoint.split(':')[1]} replays as it ran: ${r.result}, ${r.steps} steps${r.reason ? ` (${r.reason})` : ''}`)
 }
-ok(phoenix.result.result === 'proved' && phoenix.result.steps === 10 && theirEgg.result.result === 'proved' && theirEgg.result.steps === 11,
-   '★★★ the first hatched phoenix proved back to the first phoenix in 10 steps, the second wallet\'s egg in 11')
+ok(phoenix.result.result === 'proved' && PS === 2 && theirEgg.result.result === 'proved' && ES === 5,
+   "★★★ the life recorded: the genesis egg, hatched after its one copy, proved back to it in 2 steps; a buyer's copy of nft.sale's egg in 5")
 const g = await walk(V.genesis)
-ok(g.result === 'proved' && g.steps === 0, 'the first phoenix itself: proved, no steps')
+ok(g.result === 'proved' && g.steps === 0, 'the genesis egg itself: proved, no steps')
 
 console.log('2 · what is not a token, or not descended from the first one')
 const replicaId = Object.keys(V.seen.tx).find((id) => { const t = Tx.parse(V.seen.tx[id]); return t.outputs.length === 5 && t.outputs[1].script.length === F.FOENXYZ_SCRIPT_BYTES })
@@ -109,7 +110,7 @@ const fake = new Tx(2, [{ txid: reversed(fromHex(coinOwner)), vout: Tx.parse(V.s
   [{ value: 1, script: Tx.parse(V.seen.tx[V.genesis.split(':')[0]]).outputs[0].script }], 0)
 const fakeId = fake.txid()
 const r4 = await walk(`${fakeId}:0`, { tx: { [fakeId]: fake.hex() }, ...inABlock(fakeId) })
-ok(r4.result === 'not proved' && /spends no foenxyz token, so it does not go back to the first egg/.test(r4.reason), `★★ a token's script minted from a coin, a copy of the first phoenix, mined: ${r4.reason ?? r4.result}`)
+ok(r4.result === 'not proved' && /spends no foenxyz token, so it does not go back to the first egg/.test(r4.reason), `★★ a token's script minted from a coin, a copy of the genesis egg, mined: ${r4.reason ?? r4.result}`)
 
 console.log("3 · each hatch's header: its egg's block, or a block lost beside it with real work")
 const before = fromHex(V.before[0].header)
@@ -125,7 +126,7 @@ ok(!W.hasWork(weakHeader) && r6.result === 'not proved' && /too little work/.tes
 const lostBeside = Uint8Array.from(realHeader); lostBeside[40] ^= 1
 const lostId = toHex(reversed(dsha256(lostBeside)))
 const r7 = await walk(phoenix.outpoint, { blockOf: { [eggBorn]: { ...eggBlock, blockHash: lostId } }, headerBytes: { [lostId]: toHex(lostBeside) } })
-ok(r7.result === 'proved' && r7.steps === 10, `★★★ a block lost in a reorg passes: the chain kept another block at ${eggBlock.blockHeight}, and the hatch's, built on the same parent with real work, still proves (${r7.result})`)
+ok(r7.result === 'proved' && r7.steps === PS, `★★★ a block lost in a reorg passes: the chain kept another block at ${eggBlock.blockHeight}, and the hatch's, built on the same parent with real work, still proves (${r7.result})`)
 const easier = Uint8Array.from(lostBeside); easier[75] += 2
 const easierId = toHex(reversed(dsha256(easier)))
 const r8 = await walk(phoenix.outpoint, { blockOf: { [eggBorn]: { ...eggBlock, blockHash: easierId } }, headerBytes: { [easierId]: toHex(easier) } })
@@ -145,7 +146,7 @@ ok(r11.result === 'not proved' && /Merkle root is not block \d+'s/.test(r11.reas
 const r13 = await walk(phoenix.outpoint, { proof: { [hatchId]: V.seen.proof[eggId] } })
 ok(r13.result === 'not proved' && /Merkle proof is another transaction's/.test(r13.reason), `★★ another transaction's real proof, its egg's, given for the hatch: ${r13.reason ?? r13.result}`)
 const r12 = await walk(phoenix.outpoint, { proof: { [hatchId]: null } })
-ok(r12.result === 'waiting' && r12.waiting === 1 && r12.steps === 10, `★ a step not yet in a block: waiting, not refused (${r12.result}, ${r12.waiting} waiting)`)
+ok(r12.result === 'waiting' && r12.waiting === 1 && r12.steps === PS, `★ a step not yet in a block: waiting, not refused (${r12.result}, ${r12.waiting} waiting)`)
 
 console.log('5 · an unforged history: nothing taken on trust')
 const swapped = Tx.parse(V.seen.tx[hatchId])
@@ -157,7 +158,7 @@ ok(r14.result === 'not proved' && /does not hash to its id/.test(r14.reason ?? '
 const realScript = toHex(hatchTx.outputs[0].script)
 const r15 = await walk(phoenix.outpoint, {}, toHex(rarer))
 const r15b = await walk(phoenix.outpoint, {}, realScript)
-ok(r15.result === 'not proved' && /is not this token: its script differs/.test(r15.reason ?? '') && r15b.result === 'proved' && r15b.steps === 10,
+ok(r15.result === 'not proved' && /is not this token: its script differs/.test(r15.reason ?? '') && r15b.result === 'proved' && r15b.steps === PS,
    `★★ a card whose record says a rarer trait than its token's on chain: ${r15.reason ?? r15.result}; with the script on chain, proved`)
 const repId = theirEgg.outpoint.split(':')[0], rep = Tx.parse(V.seen.tx[repId])
 const realEgg = rep.inputs[0], realEggId = toHex(reversed(realEgg.txid))
@@ -169,8 +170,8 @@ const decoyed = Tx.parse(V.seen.tx[repId])
 decoyed.inputs = [{ txid: reversed(fromHex(twinId)), vout: 0, script: realEgg.script, sequence: realEgg.sequence }, ...decoyed.inputs]
 const decoyedId = decoyed.txid()
 const r16 = await walk(`${decoyedId}:1`, { tx: { [twinId]: twin.hex(), [decoyedId]: decoyed.hex() }, ...inABlock(decoyedId) })
-ok(r16.result === 'proved' && r16.steps === 11,
-   `★★★ a genuine egg replicated with an exact copy of it, minted from a coin, spent first: proved through the real one, 11 steps (${r16.result}${r16.reason ? `: ${r16.reason}` : ''})`)
+ok(r16.result === 'proved' && r16.steps === ES,
+   `★★★ a genuine egg replicated with an exact copy of it, minted from a coin, spent first: proved through the real one, ${ES} steps (${r16.result}${r16.reason ? `: ${r16.reason}` : ''})`)
 const onlyCopy = Tx.parse(V.seen.tx[repId])
 onlyCopy.inputs[0] = { ...onlyCopy.inputs[0], txid: reversed(fromHex(twinId)), vout: 0 }
 const onlyCopyId = onlyCopy.txid()
@@ -191,21 +192,21 @@ console.log('7 · verified once, kept: a walk stops where a proof is already kep
 const eggWalk = await walk(theirEgg.outpoint)
 const kept = new Map(eggWalk.proved.map(([o, n]) => [o, n]))
 const scriptOf = (o) => toHex(Tx.parse(V.seen.tx[o.split(':')[0]]).outputs[Number(o.split(':')[1])].script)
-ok(eggWalk.result === 'proved' && kept.size === 12 && kept.get(theirEgg.outpoint) === 11 && kept.get(V.genesis) === 0,
-   `★★ a proved walk gives back every outpoint on its path, each with its own steps (${kept.size}, the egg 11, the first egg 0)`)
+ok(eggWalk.result === 'proved' && kept.size === ES + 1 && kept.get(theirEgg.outpoint) === ES && kept.get(V.genesis) === 0,
+   `★★ a proved walk gives back every outpoint on its path, each with its own steps (${kept.size}, the egg ${kept.get(theirEgg.outpoint)}, the genesis egg 0)`)
 ok(eggWalk.proved.every(([o, , s]) => s === scriptOf(o)), "★★ …and each with the script it proved, so a record can be held to it")
 const eggOfHatch = `${eggId}:${hatchTx.inputs[0].vout}`
 const below = Object.keys(V.seen.tx).filter((id) => id !== hatchId && id !== eggId)
-const known = new Map([[eggOfHatch, 9]])
+const known = new Map([[eggOfHatch, PS - 1]])
 const r18 = await walk(phoenix.outpoint, { hide: below }, undefined, known)
-ok(r18.result === 'proved' && r18.steps === 10 && r18.missing.length === 0 && new Map(r18.proved.map(([o, n]) => [o, n])).get(phoenix.outpoint) === 10 && !r18.proved.some(([o]) => o === eggOfHatch),
-   `★★★ the phoenix, its egg's outpoint already kept: proved in 10 steps, nothing below its egg read (${r18.result}${r18.missing.length ? `; asked ${r18.missing.join(', ')}` : ''})`)
+ok(r18.result === 'proved' && r18.steps === PS && r18.missing.length === 0 && new Map(r18.proved.map(([o, n]) => [o, n])).get(phoenix.outpoint) === PS && !r18.proved.some(([o]) => o === eggOfHatch),
+   `★★★ the phoenix, its egg's outpoint already kept: proved in ${PS} steps, nothing below its egg read (${r18.result}${r18.missing.length ? `; asked ${r18.missing.join(', ')}` : ''})`)
 const r19 = await walk(phoenix.outpoint, { proof: { [hatchId]: null } })
 const kept19 = new Map(r19.proved.map(([o, n]) => [o, n]))
-ok(r19.result === 'waiting' && !kept19.has(phoenix.outpoint) && kept19.get(eggOfHatch) === 9 && kept19.get(V.genesis) === 0,
+ok(r19.result === 'waiting' && !kept19.has(phoenix.outpoint) && kept19.get(eggOfHatch) === PS - 1 && kept19.get(V.genesis) === 0,
    '★ a walk waiting for a block still keeps everything below it that is proved')
-const r20 = await walk(phoenix.outpoint, { hide: Object.keys(V.seen.tx).filter((id) => id !== hatchId) }, toHex(hatchTx.outputs[0].script), new Map([[phoenix.outpoint, 10]]))
-ok(r20.result === 'proved' && r20.steps === 10 && r20.missing.length === 0, 'a card already kept as proved: its own script checked, nothing else read')
+const r20 = await walk(phoenix.outpoint, { hide: Object.keys(V.seen.tx).filter((id) => id !== hatchId) }, toHex(hatchTx.outputs[0].script), new Map([[phoenix.outpoint, PS]]))
+ok(r20.result === 'proved' && r20.steps === PS && r20.missing.length === 0, 'a card already kept as proved: its own script checked, nothing else read')
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [foenxyz walk · replayed from the chain, every cheat built from real transactions]`)
 process.exit(fail === 0 ? 0 : 1)

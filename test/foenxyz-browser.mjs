@@ -541,6 +541,7 @@ try {
   else {
     const txOf = (txId) => Tx.parse(V.seen.tx[txId])
     const [hatchedOne, secondEgg] = V.walks.map(w => w.outpoint)
+    const PS = V.walks[0].result.steps, ES = V.walks[1].result.steps
     const UNMINED = secondEgg.split(':')[0]
     for (const [txId, hex] of Object.entries(V.seen.tx)) raw.set(txId, hex)
     for (const [h, x] of Object.entries(V.seen.header)) {
@@ -592,8 +593,8 @@ try {
     const settled = "(() => { const l = [...document.querySelectorAll('#tokens .fx-walk')]; return l.length === 5 && l.every(x => !/tracing/.test(x.textContent)) })()"
     ok(await until(settled, 120000), `every card's walk finished (${JSON.stringify(await ev("[...document.querySelectorAll('#tokens .fx-walk')].map(x => x.textContent)"))})`)
     const said = { phoenix: await lineOf(phoenix), newEgg: await lineOf(newEgg), forged: await lineOf(forged), tampered: await lineOf(tampered) }
-    ok(said.phoenix === '✓ proved back to the first egg, 10 steps', `★★★ the hatched phoenix: ${said.phoenix}`)
-    ok(said.newEgg === '⏳ waiting for a block, 11 steps back to the first egg', `★ the second wallet's egg, its replication not yet in a block: ${said.newEgg}`)
+    ok(said.phoenix === `✓ proved back to the first egg, ${PS} steps`, `★★★ the hatched phoenix: ${said.phoenix}`)
+    ok(said.newEgg === `⏳ waiting for a block, ${ES} steps back to the first egg`, `★ the second wallet's egg, its replication not yet in a block: ${said.newEgg}`)
     const kept10 = await ev("JSON.parse(localStorage.getItem('p2:tokens'))")
     const statusOf = (txId, i) => kept10.find(t => t.txId === txId && t.outputIndex === i)?.status ?? 'not kept'
     const shown = (txId, i) => ev(`${cardOf(txId, i)} != null`)
@@ -625,13 +626,15 @@ try {
     const wp = pacedIn(requests.slice(from))
     ok(wp.n >= 40 && wp.least >= 250, `★ the walks' ${wp.n} calls through the one queue, each at least ${wp.least} ms after the one before`)
     const keptNow = await ev(`JSON.parse(localStorage.getItem('${KEPT}') ?? '{}')`)
-    ok(keptNow[hatchedOne]?.[0] === 10 && keptNow[V.genesis]?.[0] === 0 && Object.keys(keptNow).length >= 12, `the proved phoenix kept, 10 steps, and every outpoint proved below it (${Object.keys(keptNow).length} kept)`)
+    const keptWant = new Set([...V.walks[0].result.proved.map(([o]) => o), ...V.walks[1].result.proved.map(([o]) => o).filter(o => o !== secondEgg)])
+    ok(keptNow[hatchedOne]?.[0] === PS && keptNow[V.genesis]?.[0] === 0 && Object.keys(keptNow).length === keptWant.size && [...keptWant].every(o => keptNow[o] != null),
+       `the proved phoenix kept, ${PS} steps, and every outpoint proved below either card (${Object.keys(keptNow).length} kept of ${keptWant.size})`)
     await shot('foenxyz-walk.png')
     const again = requests.length
     wocDown = true
     await go(BASE); await walletShown()
     await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
-    ok(await until(`${cardOf(phoenix.txId, 0)}?.querySelector('.fx-walk')?.textContent === '✓ proved back to the first egg, 10 steps'`, 3000), 'opened again: the phoenix proved at once')
+    ok(await until(`${cardOf(phoenix.txId, 0)}?.querySelector('.fx-walk')?.textContent === '✓ proved back to the first egg, ${PS} steps'`, 3000), 'opened again: the phoenix proved at once')
     ok(await until(settled, 120000), 'opened again: every walk finished')
     const second = requests.slice(again)
     ok(!second.some(q => q.url.includes(`/tx/${phoenix.txId}/`)) && second.some(q => q.url.includes(`/tx/${UNMINED}/proof/tsc`)),
@@ -640,7 +643,7 @@ try {
     const provedAgain = proofsAgain.filter(q => minedIds.some(id => q.url.includes(id)))
     ok(proofsAgain.some(q => q.url.includes(UNMINED)) && provedAgain.length === 0,
        `★★★ verified once, kept: on the way back none of the ${minedIds.length} proofs the walk verified is asked again, only the unmined step's (${provedAgain.length} asked again)`)
-    ok(await lineOf(newEgg) === '⏳ waiting for a block, 11 steps back to the first egg' && second.some(q => q.host === WOC),
+    ok(await lineOf(newEgg) === `⏳ waiting for a block, ${ES} steps back to the first egg` && second.some(q => q.host === WOC),
        `★★★ WhatsOnChain refusing, as its 429 reaches a page: the egg still reads as waiting for a block, not "Failed to fetch" (${await lineOf(newEgg)})`)
     wocDown = false
   }
