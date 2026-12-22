@@ -2,7 +2,8 @@
 /**
  * foenxyz eggs and birds in My NFTs, in a real browser. Each token the wallet holds shows in a section of its own, above
  * the collections: what it is, its fees or its price, a strip of its traits, and when each spend that waits opens, read
- * against the network's time (the median of the last 11 blocks). Check Incoming finds one given to this wallet. The
+ * against the network's time (the median of the last 11 blocks). Copies of one egg share one card, as a collection's
+ * copies do: closed at first, a row for each copy with its own buttons, open still when the wallet draws again. Check Incoming finds one given to this wallet. The
  * collection views (combine as an EP, publishers' updates) leave them out, and no request names one as a collection.
  *
  * Headless Chromium, a fresh profile, every outside host unresolvable. BananaBlocks, which the wallet asks first, and
@@ -251,11 +252,19 @@ try {
      'the foenxyz section comes first, with its count')
   ok(await ev("[...document.querySelectorAll('#tokens .token:not(.fx-token) .token-name')].some(n => n.textContent.startsWith('A collection'))"), 'the collection held shows below it, as before')
   const e1 = card('an egg not yet mined'), e2 = card('an egg ready to hatch'), e3 = card('an egg about to hatch')
-  ok(e1.thumb === '🥚' && e1.title === 'Egg · generation 1' && e1.lines[0] === 'replicate: 1 sat to the owner, 1 sat to the holder' &&
-     e1.lines[1] === 'hatches about 20 minutes after its block is mined', `an egg not yet mined: ${JSON.stringify(e1.lines)}`)
-  ok(e2.lines[0] === 'replicate: 700 sats to the owner, 300 sats to the holder' && e2.lines[1] === 'ready to hatch', `an egg whose block is past: ${JSON.stringify(e2.lines)}`)
-  ok(/^hatches in about (19|20|21) min$/.test(e3.lines[1] ?? ''), `an egg whose hatch opens in 20 minutes, by the network's clock: ${e3.lines[1]}`)
-  ok(e1.lines[2]?.startsWith("parent's traits") && c.filter(x => x.title !== 'foenxyz').every(x => x.bars === F.FOENXYZ_TRAITS), `an egg shows its parent's traits; every card a strip of ${F.FOENXYZ_TRAITS}`)
+  const group = await ev(`(() => { const g = document.querySelector('#tokens .fx-section .fx-group'); if (!g) return null; const h = g.querySelector('.token-group-head')
+    return { title: h.querySelector('.token-name').textContent, thumb: h.querySelector('.fx-thumb').textContent, lines: [...h.querySelectorAll('.state')].map(s => s.textContent.trim()),
+      bars: h.querySelectorAll('.fx-strip rect').length, held: h.querySelector('.token-ids').textContent, open: !g.querySelector('.token-group-items').hidden,
+      rows: [...g.querySelectorAll('.token-copy')].map(r => r.querySelector('.copy-id').dataset.copy) } })()`)
+  ok(group?.thumb === '🥚' && group.title === 'Egg · generation 1 ×2' && group.lines[0] === 'replicate: 1 sat to the owner, 1 sat to the holder' &&
+     group.lines[1]?.startsWith("parent's traits") && group.bars === F.FOENXYZ_TRAITS && group.held === '2 copies held' && !group.open &&
+     group.rows.join() === [sha('an egg not yet mined'), sha('an egg about to hatch')].join(),
+     `★ two copies of one egg (the same in all but their birth) share one card, closed, its head what they share: ${JSON.stringify(group)}`)
+  ok(e1.title === '' && e1.lines[0] === 'hatches about 20 minutes after its block is mined', `in it, the copy not yet mined has its own hatch: ${JSON.stringify(e1.lines)}`)
+  ok(e2.thumb === '🥚' && e2.title === 'Egg · generation 1' && e2.lines[0] === 'replicate: 700 sats to the owner, 300 sats to the holder' && e2.lines[1] === 'ready to hatch',
+     `an egg whose block is past, a card of its own: ${JSON.stringify(e2.lines)}`)
+  ok(/^hatches in about (19|20|21) min$/.test(e3.lines[0] ?? ''), `an egg whose hatch opens in 20 minutes, by the network's clock: ${e3.lines[0]}`)
+  ok(e2.lines[2]?.startsWith("parent's traits") && c.filter(x => x.title !== 'foenxyz' && x.title !== '').every(x => x.bars === F.FOENXYZ_TRAITS), `an egg shows its parent's traits; every card a strip of ${F.FOENXYZ_TRAITS}`)
   const b1 = card('a young phoenix'), b2 = card('a phoenix for sale, ready'), b3 = card('a phoenix fully grown')
   ok(b1.thumb === '🔥' && b1.title === 'Phoenix · generation 2 · stage 3 of 21' && b1.lines[0] === 'not for sale' &&
      /^next advance from about /.test(b1.lines[1]) && b1.lines[2] === 'bursts once fully grown' && b1.lines[3]?.startsWith('traits'), `a young phoenix: ${JSON.stringify(b1.lines)}`)
@@ -264,9 +273,10 @@ try {
   ok(b3.lines[1] === 'fully grown' && b3.lines[2] === 'ready to burst', `a phoenix at stage 21, its hatch 5 days back: ready to burst: ${JSON.stringify(b3.lines)}`)
   const bad = card('not a foenxyz script')
   ok(bad.title === 'foenxyz' && bad.lines[0] === 'Its script is not one this wallet reads.' && bad.bars === 0, 'a record whose script is not a token says so, and nothing else')
-  const strips = await ev("[...document.querySelectorAll('#tokens .fx-token')].map(k => [...k.querySelectorAll('.fx-strip rect')].map(r => Number(r.getAttribute('height'))).join(' '))")
+  const stripOf = (label) => ev(`[...([...document.querySelectorAll('#tokens .fx-token')].find(k => k.querySelector('.copy-id')?.dataset.copy === '${sha(label)}')?.querySelectorAll('.fx-strip rect') ?? [])].map(r => Number(r.getAttribute('height'))).join(' ')`)
   const drawn = (traits) => Array.from(traits, v => 2 + Math.round(v / 126 * 14)).join(' ')
-  ok(strips[0] === drawn(plain) && strips[3] === drawn(bred) && strips[0] !== strips[3], 'each strip drawn from its own traits: a plain egg level, a bred bird its own heights')
+  const plainStrip = await stripOf('an egg ready to hatch'), bredStrip = await stripOf('a young phoenix')
+  ok(plainStrip === drawn(plain) && bredStrip === drawn(bred) && plainStrip !== bredStrip, 'each strip drawn from its own traits: a plain egg level, a bred bird its own heights')
   ok(asked(BANANA, /^\/api\/v1\/bsv\/main\/chain\/info$/).length >= 1 && asked(WOC, /^\/v1\/bsv\/main\/chain\/info$/).length === 0,
      "★ the network's time asked of BananaBlocks first, and WhatsOnChain not needed")
   const readyId = Buffer.from(bornReady).reverse().toString('hex'), unminedId = sha('an egg not yet mined')
@@ -279,13 +289,17 @@ try {
 
   console.log('2 · the grid, and a tile opened')
   await ev("document.getElementById('btnViewGrid').click(), 1")
-  ok(await until("document.querySelectorAll('#tokens .fx-section .token-tile').length === 7"), 'in the grid, seven tiles')
-  const tile = await ev("[...document.querySelectorAll('#tokens .fx-section .token-tile')].map(t => t.textContent).slice(0, 4)")
-  ok(tile[0] === '🥚Egggen 1' && tile[3] === '🔥Phoenixgen 2', `each tile names it: ${JSON.stringify(tile)}`)
+  ok(await until("document.querySelectorAll('#tokens .fx-section .token-tile').length === 6"), 'in the grid, six tiles: the two copies of one egg are one')
+  const tile = await ev("[...document.querySelectorAll('#tokens .fx-section .token-tile')].map(t => t.textContent).slice(0, 3)")
+  ok(tile[0] === '🥚Egggen 1 ×2' && tile[1] === '🥚Egggen 1' && tile[2] === '🔥Phoenixgen 2', `each tile names it, the copies' with their count: ${JSON.stringify(tile)}`)
   await shot('foenxyz-grid.png')
-  await ev("document.querySelectorAll('#tokens .fx-section .token-tile')[3].click(), 1")
+  await ev("document.querySelectorAll('#tokens .fx-section .token-tile')[2].click(), 1")
   ok(await until("document.getElementById('tokenModal').style.display === 'flex' && document.querySelector('#tokenModalBody .token-name')?.textContent === 'Phoenix · generation 2 · stage 3 of 21'"),
      'a tile opens its card')
+  await ev("document.getElementById('tokenModal').style.display = 'none', document.querySelectorAll('#tokens .fx-section .token-tile')[0].click(), 1")
+  ok(await until("document.getElementById('tokenModal').style.display === 'flex' && document.querySelector('#tokenModalBody .fx-group .token-name')?.textContent === 'Egg · generation 1 ×2' && " +
+     "!document.querySelector('#tokenModalBody .token-group-items').hidden && document.querySelectorAll('#tokenModalBody .token-copy').length === 2"),
+     "the copies' tile opens their card, open, a row for each")
   await ev("document.getElementById('tokenModal').style.display = 'none', document.getElementById('btnViewList').click(), 1")
 
   console.log('3 · the collection views leave them out')
@@ -785,6 +799,48 @@ try {
       ...pub12.inputs.map((x, k) => ({ tx: pub12.hex(), input: k, lock: walletLock, amount: value12(x), unlock: toHex(x.script) }))]
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
     ok(cases.every(c => c.amount > 0) && v.every(x => x.ok), `★★★ the note's publish and the four spends carrying it, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  console.log("13 · copies of one egg in one card, as a collection's copies")
+  const COIN13 = { tx_hash: sha('the coin for the copies'), tx_pos: 0, value: 200000, height: 980000 }
+  coins = [COIN13]
+  values.set(`${COIN13.tx_hash}:0`, COIN13.value)
+  const C1 = record('a copy born in block 979,171', F.foenxyzScript(anEgg({ born: Buffer.from(birth, 'hex').reverse() })))
+  const C2 = record('a copy not yet mined', F.foenxyzScript(anEgg({})))
+  const other13 = record('an egg of another family', F.foenxyzScript(anEgg({ traits: bred })))
+  const bird13 = record('a phoenix beside them', F.foenxyzScript(bird({}, walletKey)))
+  const twin13 = record('its twin, alike in all but its birth', F.foenxyzScript(bird({ born: Buffer.from(sha('the twin birth'), 'hex') }, walletKey)))
+  for (const t of [C1, C2, other13, bird13, twin13]) scripts.set(`${t.txId}:0`, t.lockHex)
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([C1, C2, other13, bird13, twin13]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  const group13 = () => ev(`(() => { const g = document.querySelector('#tokens .fx-section .fx-group'); return g && { title: g.querySelector('.token-group-head .token-name').textContent,
+    open: !g.querySelector('.token-group-items').hidden, chev: g.querySelector('.token-group-head .chev').textContent, rows: [...g.querySelectorAll('.token-copy')].map(r => r.dataset.outpoint) } })()`)
+  ok(await until("document.querySelectorAll('#tokens .fx-section .fx-group').length === 1 && document.querySelectorAll('#tokens .fx-section > .token-section-body > .fx-token').length === 3", 15000),
+     'the two copies one card; the egg of another family a card, and each twin phoenix its own')
+  let g13 = await group13()
+  ok(g13?.title === 'Egg · generation 1 ×2' && !g13.open && g13.chev === '▸' && g13.rows.join() === [`${C1.txId}:0`, `${C2.txId}:0`].join(), `★ closed at first, a row for each copy: ${JSON.stringify(g13)}`)
+  await ev("document.querySelector('#tokens .fx-group .token-group-head').click(), 1")
+  g13 = await group13()
+  ok(g13.open && g13.chev === '▾', 'its head opens it')
+  if (SHOTS) { await until("document.getAnimations().every(a => a.playState !== 'running')"); await shot('foenxyz-copies-open.png') }
+  ok(await until(`${cardOf(C1.txId)}?.querySelector('button[data-spend="hatch"]') != null`, 15000) && await buttonsOf(C2.txId) === 'replicate transfer burn',
+     'each row its own buttons: the copy whose block is past can hatch, the one not yet mined cannot')
+  await ev("document.getElementById('btnViewGrid').click(), document.getElementById('btnViewList').click(), 1")
+  ok(await until("document.querySelector('#tokens .fx-group') != null") && (await group13()).open, '★ the wallet drawn again, it stays open')
+  const copied13 = await spendVia(C2.txId, 0, 'replicate', [{ accept: true }])
+  ok(copied13.tx != null && copied13.spentKey === `${C2.txId}:0` && await isSent(`${C2.txId}:0`) && !(await isSent(`${C1.txId}:0`)) && await isHeld(copied13.id, 0) && await isHeld(copied13.id, 1),
+     `★★ a row's Replicate spends that row's copy, and no other (${copied13.status})`)
+  ok(await until("(() => { const g = document.querySelector('#tokens .fx-group'); return g?.querySelector('.token-name').textContent === 'Egg · generation 1 ×3' && !g.querySelector('.token-group-items').hidden })()"),
+     'the egg back and the new copy join the card: ×3, still open')
+  await ev("document.querySelector('#tokens .fx-group .token-group-head').click(), 1")
+  ok(!(await group13()).open, 'its head closes it again')
+  if (canJudge && copied13.tx) {
+    const t13 = sentTxs[sentTxs.length - 1]
+    const cases = [{ tx: t13.hex, input: 0, lock: t13.lock, amount: 1, unlock: toHex(t13.tx.inputs[0].script) },
+      ...t13.tx.inputs.slice(1).map((x, k) => ({ tx: t13.hex, input: 1 + k, lock: walletLock, amount: t13.coins[k], unlock: toHex(x.script) }))]
+    const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+    ok(cases.every(c => c.amount > 0) && v.every(x => x.ok), `★★★ the row's replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
   }
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)

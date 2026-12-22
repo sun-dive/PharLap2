@@ -16,7 +16,7 @@ import { analyseCosign, cosignTransaction,  } from './cosign.js'
 import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
-import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
+import { parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE } from './foenxyz.js'
 import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
 import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS, FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
@@ -3036,6 +3036,10 @@ function fxFacts(t, s) {
   }
 }
 
+const fxIdsHtml = (t) => `<div class="mono token-ids">utxo <span class="copy-id" data-copy="${t.txId}" title="${t.txId} — click to copy">${short(t.txId)}</span>:${t.outputIndex}</div>`
+const fxNotesHtml = (t, s) => (t.sellerNote ? `<div class="state fx-note">📝 ${escapeHtml(t.sellerNote)}</div>` : '') +
+  (t.bonusValue && toHex(s.holder) === pubKeyHex ? `<div class="state fx-note">🎁 Bonus: ${escapeHtml(t.bonusValue)}</div>` : '')
+
 function foenxyzCardEl(t) {
   const s = fxState(t)
   const card = document.createElement('div')
@@ -3046,7 +3050,7 @@ function foenxyzCardEl(t) {
   thumb.innerHTML = `<div class="token-thumb-ph fx-thumb">${s?.phase === FOENXYZ_PHASE.EGG ? '🥚' : '🔥'}</div>`
   const body = document.createElement('div')
   body.className = 'token-body'
-  const ids = `<div class="mono token-ids">utxo <span class="copy-id" data-copy="${t.txId}" title="${t.txId} — click to copy">${short(t.txId)}</span>:${t.outputIndex}</div>`
+  const ids = fxIdsHtml(t)
   if (s == null) {
     body.innerHTML = `<div class="token-name">foenxyz</div><div class="state">Its script is not one this wallet reads.</div>${ids}`
   } else {
@@ -3054,9 +3058,7 @@ function foenxyzCardEl(t) {
     body.innerHTML = `<div class="token-name">${f.title}</div>` +
       f.lines.map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
       `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>` +
-      (t.sellerNote ? `<div class="state fx-note">📝 ${escapeHtml(t.sellerNote)}</div>` : '') +
-      (t.bonusValue && toHex(s.holder) === pubKeyHex ? `<div class="state fx-note">🎁 Bonus: ${escapeHtml(t.bonusValue)}</div>` : '') +
-      `<div class="state fx-walk">${fxWalkLine(t)}</div>${ids}`
+      fxNotesHtml(t, s) + `<div class="state fx-walk">${fxWalkLine(t)}</div>${ids}`
     if (!isWatchOnly()) body.append(foenxyzActionsEl(t, s))
   }
   card.append(thumb, body)
@@ -3387,6 +3389,86 @@ function foenxyzTileEl(t) {
   return tile
 }
 
+const fxOpenGroups = new Set()
+const NO_HOLDER = new Uint8Array(33)
+const NO_BIRTH = new Uint8Array(32)
+
+function fxCopyKey(t) {
+  if (fxState(t)?.phase !== FOENXYZ_PHASE.EGG) return fxOutpoint(t)
+  try { return toHex(withFoenxyzFields(hexBytes(t.lockHex), { holder: NO_HOLDER, born: NO_BIRTH })) } catch { return fxOutpoint(t) }
+}
+
+function fxGroups(birds) {
+  const groups = new Map()
+  for (const t of birds) {
+    const k = fxCopyKey(t)
+    const g = groups.get(k)
+    if (g != null) g.push(t); else groups.set(k, [t])
+  }
+  return groups
+}
+
+function fxCopyRowEl(t) {
+  const s = fxState(t)
+  const row = document.createElement('div')
+  row.className = 'token-copy fx-token'
+  row.dataset.outpoint = fxOutpoint(t)
+  row.innerHTML = fxIdsHtml(t) + fxFacts(t, s).lines.slice(1).map(l => `<div class="state">${escapeHtml(l)}</div>`).join('') +
+    fxNotesHtml(t, s) + `<div class="state fx-walk">${fxWalkLine(t)}</div>`
+  if (!isWatchOnly()) row.append(foenxyzActionsEl(t, s))
+  return row
+}
+
+function fxGroupCardEl(key, copies, startOpen, remember = true) {
+  const s = fxState(copies[0])
+  const f = fxFacts(copies[0], s)
+  const card = document.createElement('div')
+  card.className = 'token token-group fx-group'
+  card.classList.toggle('open', startOpen)
+  const head = document.createElement('div')
+  head.className = 'token-group-head'
+  const thumb = document.createElement('div')
+  thumb.className = 'token-thumb'
+  thumb.innerHTML = '<div class="token-thumb-ph fx-thumb">🥚</div>'
+  const headBody = document.createElement('div')
+  headBody.className = 'token-body'
+  headBody.innerHTML = `<div class="token-name">${f.title} <span class="count">×${copies.length}</span></div>` +
+    `<div class="state">${escapeHtml(f.lines[0])}</div>` +
+    `<div class="state fx-traits">${f.traits} ${fxTraitsSvg(s.traits)}</div>` +
+    `<div class="mono token-ids">${copies.length} copies held</div>`
+  const chev = document.createElement('span')
+  chev.className = 'chev'
+  chev.textContent = startOpen ? '▾' : '▸'
+  head.append(thumb, headBody, chev)
+  const items = document.createElement('div')
+  items.className = 'token-group-items'
+  items.hidden = !startOpen
+  for (const t of copies) items.append(fxCopyRowEl(t))
+  head.onclick = () => {
+    items.hidden = !items.hidden
+    chev.textContent = items.hidden ? '▸' : '▾'
+    card.classList.toggle('open', !items.hidden)
+    if (remember) { if (items.hidden) fxOpenGroups.delete(key); else fxOpenGroups.add(key) }
+  }
+  card.append(head, items)
+  return card
+}
+
+function fxGroupTileEl(key, copies) {
+  const tile = document.createElement('button')
+  tile.type = 'button'
+  tile.className = 'token-tile fx-group'
+  tile.innerHTML = '<div class="token-tile-thumb"><div class="token-thumb-ph fx-thumb">🥚</div></div>' +
+    `<div class="token-tile-cap"><span class="token-tile-name">Egg</span><span class="count">gen ${fxState(copies[0]).generation} ×${copies.length}</span></div>`
+  tile.onclick = () => {
+    const body = $('tokenModalBody')
+    body.innerHTML = ''
+    body.append(fxGroupCardEl(key, copies, true, false))
+    $('tokenModal').style.display = 'flex'
+  }
+  return tile
+}
+
 function foenxyzSectionEl(birds) {
   const sec = document.createElement('div')
   sec.className = 'token-section fx-section'
@@ -3395,7 +3477,10 @@ function foenxyzSectionEl(birds) {
   head.innerHTML = `<span class="chev">▾</span> <span class="token-section-label">🔥 foenxyz</span> <span class="count">${birds.length}</span>`
   const body = document.createElement('div')
   body.className = nftView === 'grid' ? 'token-grid token-section-body' : 'token-section-body'
-  for (const t of birds) body.append(nftView === 'grid' ? foenxyzTileEl(t) : foenxyzCardEl(t))
+  for (const [key, copies] of fxGroups(birds)) {
+    if (copies.length === 1) body.append(nftView === 'grid' ? foenxyzTileEl(copies[0]) : foenxyzCardEl(copies[0]))
+    else body.append(nftView === 'grid' ? fxGroupTileEl(key, copies) : fxGroupCardEl(key, copies, fxOpenGroups.has(key)))
+  }
   head.onclick = e => {
     if ((e.target).closest('.copy-id, button') != null) return
     body.hidden = !body.hidden

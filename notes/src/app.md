@@ -2614,6 +2614,16 @@ What a card says. An egg: its generation, what a replica pays its owner and its 
 minutes before its block's time, by the network's clock). A phoenix: its generation and stage, its price, its next
 advance (21 hours after the last, to stage 21) and its burst (once fully grown, not before its last advance).
 
+## fxIdsHtml · fxNotesHtml
+
+```ts
+const fxIdsHtml: (t: StoredToken) => string
+const fxNotesHtml: (t: StoredToken, s: FoenxyzState) => string
+```
+
+A token's outpoint, click to copy; the cover note it came with, and its bonus, to its holder. A card and a copy's row in
+a card of copies show them alike.
+
 ## foenxyzCardEl
 
 ```ts
@@ -2748,13 +2758,60 @@ function foenxyzTileEl(t: StoredToken): HTMLElement
 
 In the grid: its picture, Egg or Phoenix, its generation; it opens its card.
 
+## fxCopyKey
+
+```ts
+function fxCopyKey(t: StoredToken): string
+```
+
+What copies of one egg share: the egg's script with its holder and its birth blanked, so two eggs the same in every
+other field share a key, whatever fields a script carries. A phoenix, or a script this wallet does not read, keys by
+its own outpoint: each phoenix hatched with its own dice, so it stays its own card, a twin too.
+
+## fxGroups
+
+```ts
+function fxGroups(birds: StoredToken[]): Map<string, StoredToken[]>
+```
+
+The birds by `fxCopyKey`, each group where its newest is, its copies newest first.
+
+## fxCopyRowEl
+
+```ts
+function fxCopyRowEl(t: StoredToken): HTMLElement
+```
+
+One copy's row in a card of copies: its outpoint, its own hatch time (each copy was born in its own block), its notes,
+its walk and its buttons (`foenxyzActionsEl`).
+
+## fxGroupCardEl
+
+```ts
+function fxGroupCardEl(key: string, copies: StoredToken[], startOpen: boolean, remember = true): HTMLElement
+```
+
+Copies of one egg in one collapsible card, as a collection's copies (`groupCard`): its head what they share (the
+generation and ×N, what a replica pays, the parent's traits, the copies held), then a row for each (`fxCopyRowEl`).
+Closed at first. One opened stays open when the wallet draws again (`fxOpenGroups`, by key), since its walks and the
+eggs' birth times redraw it. Opened from the grid, in the card window, it is not remembered.
+
+## fxGroupTileEl
+
+```ts
+function fxGroupTileEl(key: string, copies: StoredToken[]): HTMLElement
+```
+
+In the grid: one tile for the copies, Egg, its generation and ×N; it opens their card.
+
 ## foenxyzSectionEl
 
 ```ts
 function foenxyzSectionEl(birds: StoredToken[]): HTMLElement
 ```
 
-The section, with its count, folding as the other sections fold; cards in the list, tiles in the grid.
+The section, with its count of birds, folding as the other sections fold. Copies of one egg share a card in the list, a
+tile in the grid (`fxGroups`); every other token has its own.
 
 ## renderCollections
 
