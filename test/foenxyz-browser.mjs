@@ -3,7 +3,10 @@
  * foenxyz eggs and birds in My NFTs, in a real browser. Each token the wallet holds shows in a section of its own, above
  * the collections: what it is, its fees or its price, a strip of its traits, and when each spend that waits opens, read
  * against the network's time (the median of the last 11 blocks). Copies of one egg share one card, as a collection's
- * copies do: closed at first, a row for each copy with its own buttons, open still when the wallet draws again. Check Incoming finds one given to this wallet. The
+ * copies do: closed at first, a row for each copy with its own buttons, open still when the wallet draws again. Gift
+ * links, from a card's 🎁 Gift: an egg's made, recovered from the chain, one claimed by a friend, the rest reclaimed; an
+ * egg's and a bird's opened in this wallet and claimed with 🎁 Claim, paid by the link alone; a bird given by a link,
+ * its card kept, then taken back; every one of their transactions judged whole. Check Incoming finds one given to this wallet. The
  * collection views (combine as an EP, publishers' updates) leave them out, and no request names one as a collection.
  *
  * Headless Chromium, a fresh profile, every outside host unresolvable. BananaBlocks, which the wallet asks first, and
@@ -64,6 +67,7 @@ const headers = new Map()                                        // block hash �
 const heights = new Map()                                        // block height → its hash and Merkle root
 const proofs = new Map()                                         // txid → its Merkle proof, in the TSC form both services give
 const spentBy = new Map()                                        // txid:vout → the txid that spent it
+const addrHistory = new Map()                                    // an address other than the wallet's → its confirmed history
 let bananaDown = false, wocDown = false
 let loads = 0
 const requests = []
@@ -107,7 +111,8 @@ function wocAnswers(p, method, body, json, sent) {
   if ((m = /^\/block\/height\/(\d+)$/.exec(p)) && heights.has(Number(m[1]))) return json(heights.get(Number(m[1])))
   if ((m = /^\/address\/(\w+)\/unspent\/all$/.exec(p)) && m[1] === walletAddress) return json({ result: coins })
   if ((m = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(p))) return raw.has(m[1]) ? { status: 200, body: raw.get(m[1]), type: 'text/plain' } : { status: 404, body: '' }
-  if ((m = /^\/address\/(\w+)\/confirmed\/history$/.exec(p))) return json({ result: m[1] === walletAddress ? history : [] })
+  if ((m = /^\/address\/(\w+)\/confirmed\/history$/.exec(p))) return json({ result: m[1] === walletAddress ? history : (addrHistory.get(m[1]) ?? []) })
+  if ((m = /^\/address\/(\w+)\/history$/.exec(p)) && addrHistory.has(m[1])) return json(addrHistory.get(m[1]))
   if (/^\/address\/\w+\/(unconfirmed\/history|unspent\/all|unconfirmed\/unspent)$/.test(p)) return json({ result: [] })
   if ((m = /^\/script\/([0-9a-f]{64})\/unspent(\/all)?$/.exec(p))) return json({ result: unspent.get(m[1]) ?? [] })
   return { status: 404, body: '' }
@@ -739,7 +744,7 @@ try {
   await go(BASE); await walletShown()
   await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
   const actionsOf = (txId) => ev(`[...(${cardOf(txId)}?.querySelectorAll('button[data-action]') ?? [])].map(b => b.dataset.action).join(' ')`)
-  ok(await until(`${cardOf(toGive.txId)} != null`, 15000) && await actionsOf(toGive.txId) === 'partner note', '★ an egg this wallet holds: its card offers 🤝 Onboard partner and 📝 Cover note')
+  ok(await until(`${cardOf(toGive.txId)} != null`, 15000) && await actionsOf(toGive.txId) === 'gift giftlinks reclaim partner note', '★ an egg this wallet holds: its card offers its gift buttons, 🤝 Onboard partner and 📝 Cover note')
 
   const sent12 = broadcasts.length
   await ev(`${cardOf(toGive.txId)}.querySelector('button[data-action="note"]').click(), 1`)
@@ -844,6 +849,201 @@ try {
       ...t13.tx.inputs.slice(1).map((x, k) => ({ tx: t13.hex, input: 1 + k, lock: walletLock, amount: t13.coins[k], unlock: toHex(x.script) }))]
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
     ok(cases.every(c => c.amount > 0) && v.every(x => x.ok), `★★★ the row's replica, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  const hashOf = (script) => Buffer.from(createHash('sha256').update(script).digest()).reverse().toString('hex')
+  const wire = (label) => Uint8Array.from(Buffer.from(sha(label), 'hex'))
+  const minted = (label, script) => { const tx = new Tx(2, [{ txid: wire(`${label}: its coin`), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [{ value: 1, script }], 0); raw.set(tx.txid(), tx.hex()); return tx }
+  const lastSent = (since) => (broadcasts.length > since ? Tx.parse(broadcasts[broadcasts.length - 1].hex) : null)
+  const spentFrom = (tx, k) => `${toHex(Uint8Array.from(tx.inputs[k].txid).reverse())}:${tx.inputs[k].vout}`
+  const judged = (cases) => JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
+  const caseOf = (tx, k, lock, amount) => ({ tx: tx.hex(), input: k, lock, amount, unlock: toHex(tx.inputs[k].script) })
+  const closeWindows = () => ev("document.querySelectorAll('.modal').forEach(m => m.remove()), 1")
+  const linksShown = () => ev("[...document.querySelectorAll('.gift-modal-box .gift-link')].map(e => e.textContent)")
+  const wifIn = (link) => new URLSearchParams(new URL(link).hash.slice(1)).get('g')
+  const shotView = async (name) => {
+    if (!SHOTS) return
+    await until("document.getAnimations().every(a => a.playState !== 'running')")
+    const s = await send('Page.captureScreenshot', { format: 'png' })
+    await mkdir(SHOTS, { recursive: true }); await writeFile(join(SHOTS, name), Buffer.from(s.result.data, 'base64'))
+  }
+
+  console.log("14 · gift links for an egg, as a collection's: made, recovered from the chain, one claimed by a friend, the rest reclaimed")
+  const COIN14 = { tx_hash: sha('the coin for the gift links'), tx_pos: 0, value: 200000, height: 980000 }
+  coins = [COIN14]
+  const giftEgg = record('an egg to give by links', F.foenxyzScript(anEgg({})))
+  const otherEgg14 = record('an egg of another family, with no links', F.foenxyzScript(anEgg({ traits: bred })))
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([giftEgg, otherEgg14]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  const actionsOn = (txId) => ev(`[...(${cardOf(txId)}?.querySelectorAll('button[data-action]') ?? [])].map(b => b.dataset.action).join(' ')`)
+  const press = async (txId, action) => {
+    const was = await statusNow()
+    await ev(`${cardOf(txId)}.querySelector('button[data-action="${action}"]').click(), 1`)
+    const done = /^(✅|♻|No |Its link|\d+ unclaimed|The gift could not|Your gift links could not|It could not|Nothing|Cancelled)/
+    await until(`(() => { const t = document.getElementById('status').textContent; return t !== ${JSON.stringify(was)} && ${done}.test(t) })()`, 30000)
+    return statusNow()
+  }
+  ok(await until(`${cardOf(giftEgg.txId)}?.querySelector('button[data-action="reclaim"]') != null`, 15000) && await actionsOn(giftEgg.txId) === 'gift giftlinks reclaim partner note',
+     "★ an egg this wallet holds: 🎁 Gift, 📥 Gift links and ♻ Reclaim gifts, as a collection's copy has them")
+  if (SHOTS) { await until("document.getAnimations().every(a => a.playState !== 'running')"); await shot('gift-buttons-egg.png') }
+  ok(await press(giftEgg.txId, 'giftlinks') === 'No gift links for this egg yet.', '📥 Gift links before any: none yet')
+  const each14 = B.foenxyzGiftSats(F.parseFoenxyzScript(Buffer.from(giftEgg.lockHex, 'hex')), 1)
+  replies = [{ accept: true, text: '2' }, { accept: true }]
+  const sent14 = broadcasts.length, asked14 = dialogs.length
+  await press(giftEgg.txId, 'gift')
+  ok(await until("document.querySelectorAll('.gift-modal-box .gift-link').length === 2", 30000) &&
+     (dialogs[asked14]?.message ?? '').includes(`How many? Each link holds ${each14.toLocaleString()} sats: enough to claim a copy of this egg and hatch it`),
+     `🎁 Gift: asked how many, each link to hold ${each14} sats as the builder works it out; two made, and shown`)
+  await shotView('gift-links-egg.png')
+  const links14 = await linksShown(), funded14 = lastSent(sent14)
+  const vouchers14 = links14.map(l => Signer.fromWif(wifIn(l)))
+  const at14 = (v) => funded14.outputs.findIndex(o => o.value === each14 && toHex(o.script) === toHex(v.lockingScript()))
+  ok(funded14 != null && links14.every(l => l.startsWith(`${new URL(BASE).origin}/#fx=${giftEgg.txId}:0&g=`)) && vouchers14.every(v => at14(v) >= 0) &&
+     toHex(funded14.outputs[funded14.outputs.length - 1].script) === walletLock,
+     "★★ each link the egg's own link and a key of its own, all funded in one transaction from this wallet, the change back")
+  await closeWindows()
+  for (const v of vouchers14) {
+    unspent.set(hashOf(v.lockingScript()), [{ tx_hash: funded14.txid(), tx_pos: at14(v), value: each14, height: 0 }])
+    addrHistory.set(v.address(), [{ tx_hash: funded14.txid(), height: 980002 }])
+  }
+  ok(await press(otherEgg14.txId, 'giftlinks') === 'No gift links for this egg yet.', "★ another egg's 📥 Gift links: none of this egg's, each egg's links its own")
+  const friend = Signer.fromPrivateKey(new Uint8Array(32).fill(28))
+  const eggToken14 = { txId: giftEgg.txId, outputIndex: 0, satoshis: 1, lockBytes: Buffer.from(giftEgg.lockHex, 'hex') }
+  const friendClaim = await B.buildFoenxyzSpendTx({ spend: 'replicate', token: eggToken14, key: vouchers14[0], newHolderPubKey: friend.publicKey(), changeAddress: friend.address(),
+    funding: [{ utxo: { txId: funded14.txid(), outputIndex: at14(vouchers14[0]), satoshis: each14, script: '' } }] })
+  unspent.delete(hashOf(vouchers14[0].lockingScript()))
+  const recovered14 = await press(giftEgg.txId, 'giftlinks')
+  ok(recovered14 === '1 unclaimed gift link (1 claimed).' && await until("document.querySelectorAll('.gift-modal-box .gift-link').length === 1") && (await linksShown())[0] === links14[1],
+     `★★ one claimed by a friend: 📥 Gift links, reading the chain, shows the other, as it was made (${recovered14})`)
+  await closeWindows()
+  replies = [{ accept: true }]
+  const before14 = broadcasts.length
+  const reclaimed14 = await press(giftEgg.txId, 'reclaim')
+  ok(/^♻ 1 link reclaimed/.test(reclaimed14), `★★ ♻ Reclaim gifts: ${reclaimed14}`)
+  const swept14 = lastSent(before14)
+  ok(swept14 != null && swept14.inputs.length === 1 && spentFrom(swept14, 0) === `${funded14.txid()}:${at14(vouchers14[1])}` && toHex(swept14.outputs[0].script) === walletLock,
+     'the unclaimed link swept back to this wallet, and only it')
+  if (canJudge && funded14 && swept14) {
+    const v = judged([...funded14.inputs.map((x, k) => caseOf(funded14, k, walletLock, COIN14.value)),
+      caseOf(friendClaim.tx, 0, giftEgg.lockHex, 1), caseOf(friendClaim.tx, 1, toHex(vouchers14[0].lockingScript()), each14),
+      caseOf(swept14, 0, toHex(vouchers14[1].lockingScript()), each14)])
+    ok(v.every(x => x.ok), `★★★ the links' funding, a friend's claim paid by a link alone, and the reclaim, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  console.log("15 · a gift link opened in this wallet: an egg's and a bird's, claimed with 🎁 Claim, paid by the link alone")
+  const giver = Signer.fromPrivateKey(new Uint8Array(32).fill(29))
+  const theirEgg15 = F.foenxyzScript(egg({ fee: 500, reward: 200, laid: B979.time - 86400 }, giver.publicKey()))
+  const eggTx15 = minted("the giver's egg", theirEgg15)
+  const eggVoucher = Signer.fromPrivateKey(new Uint8Array(32).fill(30))
+  const eggEach = B.foenxyzGiftSats(F.parseFoenxyzScript(theirEgg15), 1)
+  const fund15 = new Tx(2, [{ txid: wire("the giver's coin for its link"), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [{ value: eggEach, script: eggVoucher.lockingScript() }], 0)
+  raw.set(fund15.txid(), fund15.hex())
+  unspent.set(hashOf(eggVoucher.lockingScript()), [{ tx_hash: fund15.txid(), tx_pos: 0, value: eggEach, height: 980003 }])
+  const eggLink15 = (n) => `${BASE}?gift=${n}#fx=${eggTx15.txid()}:0&g=${eggVoucher.toWif()}`
+  const modalButtons = () => ev("[...document.querySelectorAll('#tokenModalBody .fx-token button')].map(b => b.dataset.action ?? b.dataset.spend).join(' ')")
+  const claimIt = async (since) => {
+    replies = [{ accept: true }]
+    await ev("document.querySelector('#tokenModalBody button[data-action=\"claim\"]').click(), 1")
+    await until("document.querySelector('.seed-done') != null || /^(✅|The gift could not)/.test(document.getElementById('status').textContent)", 30000)
+    if (await ev("document.querySelector('.seed-done') != null")) await ev("document.querySelector('.seed-done').click(), 1")
+    await until("/^(✅|The gift could not)/.test(document.getElementById('status').textContent)", 30000)
+    return { status: await statusNow(), tx: lastSent(since) }
+  }
+  let sent15 = broadcasts.length
+  await go(eggLink15(1)); await walletShown()
+  ok(await until(`document.querySelector('#tokenModalBody .fx-token')?.dataset.outpoint === '${eggTx15.txid()}:0'`, 20000) && await modalButtons() === 'claim' &&
+     await statusNow() === '🎁 A gift: a copy of this egg is yours to claim, with no BSV of your own.',
+     "★ an egg's gift link opened: its card with 🎁 Claim and nothing else, and the status says it is a gift")
+  ok(await until("/tracing/.test(document.querySelector('#tokenModalBody .fx-walk')?.textContent ?? '') === false", 30000) && await modalButtons() === 'claim',
+     'its walk run and the card drawn again: still 🎁 Claim')
+  await shotView('gift-claim-egg.png')
+  const e15 = await claimIt(sent15)
+  const c15 = e15.tx && F.parseFoenxyzScript(e15.tx.outputs[1].script)
+  ok(e15.status === '✅ Your egg is in your wallet.' && c15 != null && toHex(c15.holder) === toHex(walletKey) && e15.tx.inputs.length === 2 &&
+     spentFrom(e15.tx, 0) === `${eggTx15.txid()}:0` && spentFrom(e15.tx, 1) === `${fund15.txid()}:0` &&
+     toHex(e15.tx.outputs[e15.tx.outputs.length - 1].script) === walletLock && await isHeld(e15.tx.txid(), 1) &&
+     await ev("document.getElementById('tokenModal').style.display") === 'none',
+     `★★★ 🎁 Claim: a copy of the giver's egg, paid by the link's coin alone, the copy and the change this wallet's, kept in My NFTs (${e15.status})`)
+  unspent.delete(hashOf(eggVoucher.lockingScript()))
+  sent15 = broadcasts.length
+  await go(eggLink15(2)); await walletShown()
+  await until(`document.querySelector('#tokenModalBody button[data-action="claim"]') != null`, 20000)
+  const again15 = await claimIt(sent15)
+  ok(again15.status === 'The gift could not be claimed: This gift has already been claimed.' && again15.tx == null, `the same link again: ${again15.status}`)
+
+  const theirBird15 = F.foenxyzScript(bird({ stage: 4 }, giver.publicKey()))
+  const birdTx15 = minted("the giver's phoenix", theirBird15)
+  const birdVoucher = Signer.fromPrivateKey(new Uint8Array(32).fill(31))
+  const birdEach = B.foenxyzGiftSats(F.parseFoenxyzScript(theirBird15), 1)
+  const giverCoin = { utxo: { txId: sha("the giver's coin for the bird's link"), outputIndex: 0, satoshis: 100000, script: '' } }
+  const gaveBird = await B.buildFoenxyzSpendTx({ spend: 'transfer', token: { txId: birdTx15.txid(), outputIndex: 0, satoshis: 1, lockBytes: theirBird15 }, key: giver,
+    funding: [giverCoin], newHolderPubKey: birdVoucher.publicKey(), noticeSats: birdEach })
+  raw.set(gaveBird.txId, gaveBird.tx.hex())
+  unspent.set(hashOf(birdVoucher.lockingScript()), [{ tx_hash: gaveBird.txId, tx_pos: 1, value: birdEach, height: 980004 }])
+  const birdLink15 = (n) => `${BASE}?gift=${n}#fx=${gaveBird.txId}:0&g=${birdVoucher.toWif()}`
+  sent15 = broadcasts.length
+  await go(birdLink15(3)); await walletShown()
+  ok(await until(`document.querySelector('#tokenModalBody .fx-token')?.dataset.outpoint === '${gaveBird.txId}:0'`, 20000) && await modalButtons() === 'claim' &&
+     await statusNow() === '🎁 A gift: this phoenix is yours to claim, with no BSV of your own.', "★ a bird's gift link opened: the bird at the link's key, with 🎁 Claim")
+  const b15 = await claimIt(sent15)
+  const bb15 = b15.tx && F.parseFoenxyzScript(b15.tx.outputs[0].script)
+  ok(b15.status === '✅ Your phoenix is in your wallet.' && bb15 != null && toHex(bb15.holder) === toHex(walletKey) && spentFrom(b15.tx, 0) === `${gaveBird.txId}:0` &&
+     spentFrom(b15.tx, 1) === `${gaveBird.txId}:1` && b15.tx.inputs.length === 2 && await isHeld(b15.tx.txid(), 0),
+     `★★★ 🎁 Claim: the bird this wallet's, paid by the sats its notice brought, kept in My NFTs (${b15.status})`)
+  spentBy.set(`${gaveBird.txId}:0`, b15.tx?.txid() ?? '')
+  raw.set(b15.tx?.txid() ?? '', b15.tx?.hex() ?? '')
+  await go(birdLink15(4)); await walletShown()
+  ok(await until("document.getElementById('status').textContent === 'That gift has been claimed already, or taken back.'", 20000), "the bird's link again, the bird gone from the link's key: it says so")
+  if (canJudge && e15.tx && b15.tx) {
+    const v = judged([caseOf(e15.tx, 0, toHex(theirEgg15), 1), caseOf(e15.tx, 1, toHex(eggVoucher.lockingScript()), eggEach),
+      caseOf(gaveBird.tx, 0, toHex(theirBird15), 1), caseOf(gaveBird.tx, 1, toHex(giver.lockingScript()), 100000),
+      caseOf(b15.tx, 0, toHex(gaveBird.tx.outputs[0].script), 1), caseOf(b15.tx, 1, toHex(birdVoucher.lockingScript()), birdEach)])
+    ok(v.every(x => x.ok), `★★★ both claims the page broadcast, and the bird's gift they claim, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+  }
+
+  console.log('16 · a bird given by a link from this wallet: its card kept, marked given; its link shown again; taken back')
+  const COIN16 = { tx_hash: sha('the coin for the bird link'), tx_pos: 0, value: 200000, height: 980000 }
+  coins = [COIN16]
+  const myBird16 = record('a phoenix to give by a link', F.foenxyzScript(bird({ stage: 6 }, walletKey)))
+  await ev(`localStorage.setItem('p2:tokens', ${JSON.stringify(JSON.stringify([myBird16]))}), 1`)
+  await go(BASE); await walletShown()
+  await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
+  ok(await until(`${cardOf(myBird16.txId)}?.querySelector('button[data-action="gift"]') != null`, 15000) && await actionsOn(myBird16.txId) === 'gift',
+     'a phoenix this wallet holds: its card offers 🎁 Gift')
+  const each16 = B.foenxyzGiftSats(F.parseFoenxyzScript(Buffer.from(myBird16.lockHex, 'hex')), 1)
+  replies = [{ accept: true }]
+  const sent16 = broadcasts.length, asked16 = dialogs.length
+  const gaveSaid = await press(myBird16.txId, 'gift')
+  ok(gaveSaid === '✅ Given by a link: whoever opens it first gets the bird.' && await until("document.querySelectorAll('.gift-modal-box .gift-link').length === 1", 30000) &&
+     (dialogs[asked16]?.message ?? '').startsWith(`Give this phoenix by a link?\n\nIt moves to the link now, with ${each16.toLocaleString()} sats to claim it.`),
+     `🎁 Gift: its confirm says it moves to the link with ${each16} sats to claim it; its one link shown (${gaveSaid}; asked: ${JSON.stringify(dialogs.slice(asked16).map(d => d.message.slice(0, 90)))})`)
+  const link16 = (await linksShown())[0], gave16 = lastSent(sent16)
+  const voucher16 = Signer.fromWif(wifIn(link16))
+  ok(gave16 != null && toHex(F.parseFoenxyzScript(gave16.outputs[0].script).holder) === toHex(voucher16.publicKey()) && gave16.outputs[1].value === each16 &&
+     toHex(gave16.outputs[1].script) === toHex(voucher16.lockingScript()) && link16 === `${new URL(BASE).origin}/#fx=${gave16.txid()}:0&g=${voucher16.toWif()}`,
+     "★★ given by a link: the bird moved to the link's key, its notice carrying the claim's sats; the link the bird's own, with that key")
+  await closeWindows()
+  ok(await until(`${cardOf(gave16.txid())} != null`) && /🎁 Given by a link, not yet claimed/.test(await ev(`${cardOf(gave16.txid())}.textContent`)) &&
+     await actionsOn(gave16.txid()) === 'giftlinks reclaim' && !(await ev(`${cardOf(myBird16.txId)} != null`)),
+     '★ its card kept, marked given by a link and not yet claimed, offering 📥 Gift link and ♻ Reclaim gift')
+  if (SHOTS) { await until("document.getAnimations().every(a => a.playState !== 'running')"); await shot('gift-bird-given.png') }
+  unspent.set(hashOf(voucher16.lockingScript()), [{ tx_hash: gave16.txid(), tx_pos: 1, value: each16, height: 0 }])
+  addrHistory.set(voucher16.address(), [{ tx_hash: gave16.txid(), height: 980005 }])
+  ok(await press(gave16.txid(), 'giftlinks') === 'Its link, not yet claimed.' && await until("document.querySelectorAll('.gift-modal-box .gift-link').length === 1") &&
+     (await linksShown())[0] === link16, '📥 Gift link: the same link, recovered from the chain')
+  await closeWindows()
+  replies = [{ accept: true }]
+  const before16 = broadcasts.length
+  const back16Said = await press(gave16.txid(), 'reclaim')
+  const back16 = lastSent(before16)
+  ok(/^♻ Taken back/.test(back16Said) && back16 != null && toHex(F.parseFoenxyzScript(back16.outputs[0].script).holder) === toHex(walletKey) && spentFrom(back16, 0) === `${gave16.txid()}:0` &&
+     spentFrom(back16, 1) === `${gave16.txid()}:1` && await isHeld(back16.txid(), 0) && await isSent(`${gave16.txid()}:0`),
+     `★★ ♻ Reclaim gift: the bird back in this wallet, paid by the link's own sats; the given card gone (${back16Said})`)
+  if (canJudge && gave16 && back16) {
+    const v = judged([caseOf(gave16, 0, myBird16.lockHex, 1), ...gave16.inputs.slice(1).map((x, k) => caseOf(gave16, 1 + k, walletLock, COIN16.value)),
+      caseOf(back16, 0, toHex(gave16.outputs[0].script), 1), caseOf(back16, 1, toHex(voucher16.lockingScript()), each16)])
+    ok(v.every(x => x.ok), `★★★ the bird given by a link and taken back, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
   }
 } catch (e) {
   fail++; console.log('  ✗ ' + e.message)

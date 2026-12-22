@@ -2,7 +2,7 @@
 import { Tx, preimage, dsha256, SIGHASH } from '../impl/js/transaction.mjs'
 import { applyFee } from '../impl/js/coins.mjs'
 import { scriptForAddress } from '../impl/js/address.mjs'
-import { txidToWire, wireToTxid } from '../impl/js/signer.mjs'
+import { Signer, txidToWire, wireToTxid } from '../impl/js/signer.mjs'
 import { toHex, fromHex, reversed } from '../impl/js/bytes.mjs'
 import { sha256 } from '../vendor/noble-hashes/sha2.js'
 import { p2pkhScript, serializeOutput } from './covenant.js'
@@ -157,7 +157,7 @@ export async function buildFoenxyzSpendTx(opts) {
 
   const covenantOutputs = kind.outputs(t)
   tx.outputs.push(...covenantOutputs)
-  if (opts.spend === 'transfer') tx.outputs.push(payTo(PHARLAP_OUTPUT_SATS, t.newHolder))
+  if (opts.spend === 'transfer') tx.outputs.push(payTo(opts.noticeSats ?? PHARLAP_OUTPUT_SATS, t.newHolder))
   if (carriesNote(opts)) {
     tx.outputs.push({ value: PHARLAP_OUTPUT_SATS, script: Uint8Array.from(buildNoteScript(toHex(t.newHolder), { collectionRef: FOENXYZ_COLLECTION, ...opts.note }).toBinary()) })
   }
@@ -208,10 +208,33 @@ export async function spendFoenxyz(provider, key, params) {
   if (s == null) throw new Error('foenxyz: not a token this wallet reads')
   const pays = params.spend === 'replicate' ? params.token.satoshis + (s.fee ?? 0) + (s.reward ?? 0)
     : params.spend === 'buy' ? (s.price ?? 0)
-    : params.spend === 'transfer' ? PHARLAP_OUTPUT_SATS
+    : params.spend === 'transfer' ? params.noticeSats ?? PHARLAP_OUTPUT_SATS
     : params.spend === 'burst' ? Math.max(0, s.generation + 1 - params.token.satoshis) : 0
   return sendFromWallet(provider, params, pays + (carriesNote(params) ? PHARLAP_OUTPUT_SATS : 0), (funding, feePerKb) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb }),
     [{ txId: params.token.txId, outputIndex: params.token.outputIndex }])
+}
+
+const spendFee = (feePerKb) => Math.ceil((SPEND_BYTES * feePerKb) / 1000)
+
+export function foenxyzGiftSats(s, bond, feePerKb = DEFAULT_FEE_PER_KB) {
+  return s.phase === EGG ? s.fee + s.reward + bond + PHARLAP_OUTPUT_SATS + 2 * spendFee(feePerKb) : PHARLAP_OUTPUT_SATS + spendFee(feePerKb)
+}
+
+export async function claimFoenxyzGift(provider, recipientKey, params) {
+  const giftKey = Signer.fromWif(params.giftWif)
+  const coins = await provider.getUnspentByScriptHash(scriptHashOf(p2pkhScript(hash160Bytes(giftKey.publicKey()))))
+  if (coins.length === 0) throw new Error('This gift has already been claimed.')
+  const s = parseFoenxyzScript(Uint8Array.from(params.token.lockBytes))
+  if (s == null) throw new Error('foenxyz: not a token this wallet reads')
+  const spend = s.phase === EGG ? 'replicate' : 'transfer'
+  const r = await buildFoenxyzSpendTx({
+    spend, token: params.token, key: giftKey, funding: coins.map((utxo) => ({ utxo })), newHolderPubKey: recipientKey.publicKey(),
+    changeAddress: recipientKey.address(), note: params.note, feePerKb: params.feePerKb,
+  })
+  await provider.broadcast(r.tx.hex())
+  provider.registerPendingTx(r.txId, [{ txId: params.token.txId, outputIndex: params.token.outputIndex }, ...coins.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
+    r.changeVout != null ? { outputIndex: r.changeVout, satoshis: r.tx.outputs[r.changeVout].value } : undefined)
+  return { ...r, tokenVout: spend === 'replicate' ? 1 : 0 }
 }
 
 export async function buildFoenxyzMintTx(opts) {

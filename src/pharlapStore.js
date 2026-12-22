@@ -70,6 +70,7 @@ export class PharLapStore {
       bonusKind: token.bonusKind,
       bonusValue: token.bonusValue,
       heightHint: token.heightHint,
+      gifted: token.gifted,
     })
     this.write(tokens)
     return true

@@ -21,6 +21,9 @@
  *       first's change; the standard mint's own second transaction unchanged
  *   9 · a cover note carried by a transfer or a replica, as a BRC-226 collection's is, naming the genesis collection;
  *       and read back by Check Incoming
+ *  10 · gift links: an egg's claimed by a replica paid from the link alone, the friend's hatch paid from its change,
+ *       their fees measured against what the link holds; a bird's given to the link's key with the claim's sats in its
+ *       notice, claimed and taken back; claimFoenxyzGift as the page calls it
  *
  *   node test/foenxyz-builder.mjs [jetmora's basic/test/spend-sv.php]
  */
@@ -543,6 +546,65 @@ const built = cases.filter((c) => c.r)
   const found = await B.scanIncomingFoenxyz(net, toHex(pub(BUYER)))
   ok(found.length === 1 && found[0].outputIndex === 0 && found[0].sellerNote?.text === NOTE.text && found[0].sellerNote.heading === NOTE.heading &&
      found[0].sellerNote.bonusValue === 'EGG1', 'Check Incoming finds the egg with the note given with it')
+}
+
+// ── 10 · GIFT LINKS: AN EGG'S AND A BIRD'S, CLAIMED WITH NOTHING BUT THE LINK'S OWN SATS ──────────────────────────────
+{
+  const GIFT = keyOf(40), FRIEND = keyOf(41)
+  const p2pkh = (k) => toHex(k.lockingScript())
+  const linkCoin = (txId, outputIndex, satoshis) => ({ utxo: { txId, outputIndex, satoshis, script: '' } })
+  const paid = (r, ins) => ins.reduce((a, b) => a + b, 0) - r.tx.outputs.reduce((a, o) => a + o.value, 0)
+  const tokenCase = (r, lockBytes) => ({ tx: r.tx.hex(), input: 0, lock: toHex(lockBytes), amount: 1, unlock: toHex(r.tx.inputs[0].script) })
+  const coinCase = (r, lockHex, amount, i = 1) => ({ tx: r.tx.hex(), input: i, lock: lockHex, amount, unlock: toHex(r.tx.inputs[i].script) })
+
+  const eggToken = tokenOf(egg)
+  const eggSats = B.foenxyzGiftSats(egg, eggToken.satoshis)
+  const linkId = toHex(sha("an egg's gift link"))
+  const claim = await B.buildFoenxyzSpendTx({ spend: 'replicate', token: eggToken, key: GIFT, funding: [linkCoin(linkId, 0, eggSats)], newHolderPubKey: pub(FRIEND), changeAddress: FRIEND.address() })
+  const copy = F.parseFoenxyzScript(claim.tx.outputs[1].script)
+  const change = claim.changeVout != null ? claim.tx.outputs[claim.changeVout] : null
+  ok(copy != null && toHex(copy.holder) === toHex(pub(FRIEND)) && claim.tx.outputs[2].value === egg.fee && claim.tx.outputs[3].value === egg.reward &&
+     change != null && toHex(change.script) === p2pkh(FRIEND),
+     "★★ an egg's link claimed: a copy the friend's, the owner's fee and the holder's reward paid, the rest the friend's")
+  const theirs = { txId: claim.txId, outputIndex: 1, satoshis: claim.tx.outputs[1].value, lockBytes: claim.tx.outputs[1].script }
+  const hatchIt = await tryIt(() => B.buildFoenxyzSpendTx({ spend: 'hatch', token: theirs, key: FRIEND, funding: [linkCoin(claim.txId, claim.changeVout, change.value)], header: HEADER, lockTime: L }))
+  const forFees = eggSats - egg.fee - egg.reward - eggToken.satoshis - 1
+  const fees = hatchIt instanceof Error ? null : paid(claim, [eggToken.satoshis, eggSats]) + paid(hatchIt, [theirs.satoshis, change.value])
+  ok(!(hatchIt instanceof Error) && F.parseFoenxyzScript(hatchIt.tx.outputs[0].script)?.phase === 2 && fees <= forFees,
+     `★★★ "enough sats to claim the egg and hatch it": the friend hatches it from the claim's change; the two network fees ${fees} sats ` +
+     `(${claim.tx.hex().length / 2} and ${hatchIt.tx?.hex().length / 2} bytes) of the ${forFees} the link holds for them`)
+
+  const birdSats = B.foenxyzGiftSats(bird, 1)
+  const given = await build('transfer', bird, HOLDER, { newHolderPubKey: pub(GIFT), noticeSats: birdSats })
+  ok(toHex(F.parseFoenxyzScript(given.tx.outputs[0].script).holder) === toHex(pub(GIFT)) && given.tx.outputs[1].value === birdSats &&
+     toHex(given.tx.outputs[1].script) === p2pkh(GIFT), "★★ a bird's link: the bird moved to the link's key, its notice carrying the claim's sats")
+  const atLink = { txId: given.txId, outputIndex: 0, satoshis: given.tx.outputs[0].value, lockBytes: given.tx.outputs[0].script }
+  const claimTo = (key) => B.buildFoenxyzSpendTx({ spend: 'transfer', token: atLink, key: GIFT, funding: [linkCoin(given.txId, 1, birdSats)], newHolderPubKey: pub(key), changeAddress: key.address() })
+  const claimBird = await claimTo(FRIEND), takeBack = await claimTo(HOLDER)
+  ok(toHex(F.parseFoenxyzScript(claimBird.tx.outputs[0].script).holder) === toHex(pub(FRIEND)) && toHex(claimBird.tx.outputs[claimBird.changeVout].script) === p2pkh(FRIEND) &&
+     paid(claimBird, [1, birdSats]) <= birdSats - 1, `★★ its claim: the bird the friend's, paid from the notice alone (${paid(claimBird, [1, birdSats])} sats of fee)`)
+  ok(toHex(F.parseFoenxyzScript(takeBack.tx.outputs[0].script).holder) === toHex(pub(HOLDER)), 'taken back while unclaimed: the same claim, to its giver')
+
+  const v = judge([
+    tokenCase(claim, eggToken.lockBytes), coinCase(claim, p2pkh(GIFT), eggSats),
+    tokenCase(hatchIt, theirs.lockBytes), coinCase(hatchIt, p2pkh(FRIEND), change.value),
+    tokenCase(given, given.token.lockBytes), coinCase(given, p2pkh(HOLDER), given.funding[0].utxo.satoshis),
+    tokenCase(claimBird, atLink.lockBytes), coinCase(claimBird, p2pkh(GIFT), birdSats),
+    tokenCase(takeBack, atLink.lockBytes), coinCase(takeBack, p2pkh(GIFT), birdSats),
+  ])
+  ok(v.length === 10 && v.every((x) => x.ok), `★★★ the egg's claim and hatch, the bird's gift, claim and taking back, judged whole by jetmora's SV interpreter: ${v.filter((x) => x.ok).length} of ${v.length} inputs`)
+
+  const sent = [], pending = []
+  const net = {
+    getUnspentByScriptHash: async (hash) => (hash === B.scriptHashOf(GIFT.lockingScript()) ? [{ txId: linkId, outputIndex: 0, satoshis: eggSats, script: '' }] : []),
+    broadcast: async (hex) => { sent.push(hex); return 'ok' },
+    registerPendingTx: (txId, spent, ch) => { pending.push({ txId, spent, ch }) },
+  }
+  const viaPage = await B.claimFoenxyzGift(net, FRIEND, { giftWif: GIFT.toWif(), token: eggToken })
+  ok(sent.length === 1 && sent[0] === claim.tx.hex() && viaPage.tokenVout === 1 && pending[0].ch?.outputIndex === claim.changeVout &&
+     pending[0].spent.some((o) => o.txId === linkId), "★ claimFoenxyzGift, as the page calls it: the link's coin found by its key, that same claim sent, the change the friend's next coin")
+  const none = await tryIt(() => B.claimFoenxyzGift({ ...net, getUnspentByScriptHash: async () => [] }, FRIEND, { giftWif: GIFT.toWif(), token: eggToken }))
+  ok(none instanceof Error && none.message === 'This gift has already been claimed.' && sent.length === 1, 'a link already claimed says so, and nothing is sent')
 }
 
 rmSync(tmp, { recursive: true, force: true })

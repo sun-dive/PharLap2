@@ -2621,8 +2621,8 @@ const fxIdsHtml: (t: StoredToken) => string
 const fxNotesHtml: (t: StoredToken, s: FoenxyzState) => string
 ```
 
-A token's outpoint, click to copy; the cover note it came with, and its bonus, to its holder. A card and a copy's row in
-a card of copies show them alike.
+A token's outpoint, click to copy; the cover note it came with, and its bonus, to its holder; and for a bird given by a
+link (`gifted`), that it is not yet claimed. A card and a copy's row in a card of copies show them alike.
 
 ## foenxyzCardEl
 
@@ -2642,9 +2642,11 @@ function foenxyzActionsEl(t: StoredToken, s: FoenxyzState): HTMLElement
 
 A card's buttons, only those that can be sent now. An egg: Replicate, which anyone may; and for
 the egg's holder, Transfer, Hatch once its block is mined and the network's time has reached the block's less 34
-minutes, Burn, 🤝 Onboard partner (`onFxOnboardPartner`) and 📝 Cover note (`onFxCoverNote`). A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
-the last, Burst once fully grown (stage 21), the network's time past its last advance, and Share while it is for sale (it copies the phoenix's buy
-link, `fxBuyLink`). A phoenix for sale that someone else holds: Buy. None in a watch-only wallet.
+minutes, Burn, 🎁 Gift, 📥 Gift links and ♻ Reclaim gifts as a collection's copy has them (`onFxGift`, `onFxGiftLinks`,
+`onFxReclaimGifts`), 🤝 Onboard partner (`onFxOnboardPartner`) and 📝 Cover note (`onFxCoverNote`). A phoenix, for its holder: Transfer, Price, Advance below stage 21 once 21 hours have passed since
+the last, Burst once fully grown (stage 21), the network's time past its last advance, Share while it is for sale (it copies the phoenix's buy
+link, `fxBuyLink`), and 🎁 Gift. A bird given by a link and not yet claimed: 📥 Gift link and ♻ Reclaim gift alone. A
+phoenix for sale that someone else holds: Buy. None in a watch-only wallet.
 
 ## fxBuyLink
 
@@ -2665,7 +2667,27 @@ A buy link opened, at load once the wallet is open, or typed into an open wallet
 address. Its token is read and followed forward while its holder holds it (`fxTip`), so a link shared before the
 holder repriced or advanced the bird still opens it as it is now. Its card is shown (`showFxCard`), with Buy if it is
 for sale, and walked back to the first egg; the card is drawn again when the walk is done. A token that has left its
-holder's wallet says so: a phoenix sold or given, an egg gone.
+holder's wallet says so: a phoenix sold or given, an egg gone. A gift link (`&g=` a key, `fxGiftInHash`) shows the
+card with 🎁 Claim alone (`onFxClaimGift`) and says it is a gift; a bird's link whose bird has left the link's key says
+it has been claimed or taken back.
+
+## showFxCard
+
+```ts
+function showFxCard(t: StoredToken, giftWif: string | null = null): void
+```
+
+A token's card in the card window; for a gift link, its buttons replaced by 🎁 Claim.
+
+## fxGiftLink · fxGiftInHash
+
+```ts
+const fxGiftLink = (t: StoredToken, wif: string) => string
+const fxGiftInHash = () => string | null
+```
+
+A gift link: the token's own link (`fxBuyLink`) with the link's key, `&g=` a WIF, as a collection's gift link carries
+its key; read back from the address when it is a WIF.
 
 ## fxWalkSays
 
@@ -2718,6 +2740,52 @@ async function fxEchoNote(t: StoredToken): Promise<SellerNote | undefined>
 The note someone else's egg came with, for a replica of it to carry, as a BRC-226 buyer's copy carries its seller's:
 the note in the egg's own transaction first, as every egg shares one collection and a wallet may hold many with
 different notes; then its holder's newest.
+
+## fxGiftKey · fxGiftAbout · fxTokenOf
+
+```ts
+const fxGiftKey = (t: StoredToken, s: FoenxyzState) => string
+const fxGiftAbout = (egg: boolean) => { note: string, qr: string }
+const fxTokenOf = (t: StoredToken) => { txId, outputIndex, satoshis, lockBytes }
+```
+
+What a token's gift links are keyed by: its birth (`fxBirthTxId`), so each egg's links are its own though every egg
+shares one collection, and a bird keeps its egg's; the links window's wording for an egg's or a bird's; a record as a
+spend takes its token.
+
+## onFxGift
+
+```ts
+async function onFxGift(t: StoredToken): Promise<void>
+```
+
+🎁 Gift, as a collection's copy makes its gift links (`onGiftCopies`). An egg's: asked how many, each link holding
+`foenxyzGiftSats`, then funded in one transaction (`createGiftVouchers`), each a key derived from this wallet's and the
+egg's `fxGiftKey` (`deriveVoucherKey`), so they are recovered from the chain. A phoenix's gives the bird by one link:
+moved to the link's key, its notice carrying the claim's sats (`spendFoenxyz`, `noticeSats`); its card stays, marked
+`gifted`. The links shown at once (`showGiftLinksModal`).
+
+## onFxGiftLinks · onFxReclaimGifts
+
+```ts
+async function onFxGiftLinks(t: StoredToken): Promise<void>
+async function onFxReclaimGifts(t: StoredToken): Promise<void>
+```
+
+📥 Gift links and ♻ Reclaim gifts, as a collection's (`onViewGiftLinks`, `onReclaimGifts`), read from the chain
+(`scanGiftVouchers`): the unclaimed links shown, with how many are claimed; the unclaimed reclaimed (`sweepGiftVouchers`).
+A given bird's (📥 Gift link, ♻ Reclaim gift): its link shown again; the bird taken back, this wallet the claim's
+recipient (`claimFoenxyzGift`).
+
+## onFxClaimGift
+
+```ts
+async function onFxClaimGift(t: StoredToken, giftWif: string): Promise<void>
+```
+
+🎁 Claim, on a gift link's card, as a collection's gift is claimed: its confirm says what the walk found (`fxWalkSays`);
+a wallet not yet backed up shows its seed phrase first, gated; then the claim, paid by the link alone
+(`claimFoenxyzGift`), an egg's copy carrying the note the egg came with (`fxEchoNote`); the new token kept in My NFTs.
 
 ## onFxCoverNote
 
@@ -4307,10 +4375,11 @@ Any holder: reclaim UNCLAIMED gift links — sweep their pre-funded sats back to
 ## showGiftLinksModal
 
 ```ts
-function showGiftLinksModal(title: string, links: string[]): void
+function showGiftLinksModal(title: string, links: string[], opts: { note?: string, qr?: string } = {}): void
 ```
 
-Show the generated gift links: bulk copy/download + a per-link QR for in-person handouts.
+Show the generated gift links: bulk copy/download + a per-link QR for in-person handouts. `opts.note` and `opts.qr`
+word them for what they give (an egg's or a bird's), a collection's wording by default.
 
 ## onViewBuyers
 

@@ -124,7 +124,8 @@ A spend of a token: `spend`, its name; `token`, `{ txId, outputIndex, satoshis, 
 which pays and, for a signed spend, signs; `funding`, its coins; and as the spend needs them `newHolderPubKey` (a
 replicate's or a buy's new holder, the wallet's own unless given; a transfer's, always given), `lockTime`, `header`,
 `newPrice`, `newFee`, `newReward`. A transfer adds the wallet's 1-sat notice to the new holder at output 1, as Phar Lap
-2's BRC-226 transfer does. With `note` (a cover note with content), a transfer or a replica carries it next, as a BRC-226
+2's BRC-226 transfer does; with `noticeSats` the notice carries that many (a bird's gift link rides on it), the covenant
+taking it as one of the spender's own outputs. `changeAddress`, when given, takes the change in place of `key`. With `note` (a cover note with content), a transfer or a replica carries it next, as a BRC-226
 transfer or replica does: a 1-sat note record naming `FOENXYZ_COLLECTION`, its author the new holder; the covenant takes
 it as one of the spender's own outputs. `tokenVouts` are the outputs holding a token.
 
@@ -156,8 +157,30 @@ export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, t
 ```
 
 A spend sent from the wallet (`sendFromWallet`), paying out what it pays: a replica's fee, reward and bond, a buy's
-price, a transfer's 1-sat notice, a burst's one sat more for its egg's bond, and a carried cover note's 1 sat; the token
-it spends recorded as spent.
+price, a transfer's notice (1 sat, or `noticeSats`), a burst's one sat more for its egg's bond, and a carried cover
+note's 1 sat; the token it spends recorded as spent.
+
+## foenxyzGiftSats
+
+```ts
+export function foenxyzGiftSats(s: FoenxyzState, bond: number, feePerKb = DEFAULT_FEE_PER_KB): number
+```
+
+What one gift link holds, fixed, as Phar Lap 2 funds a collection's gift links: for an egg, a replica's fee, reward and
+bond, a cover note's 1 sat, and the fees of two spends (`SPEND_BYTES` each), enough to claim a copy and hatch it; for a
+phoenix, the claim's 1-sat notice and one spend's fee. Measured on real spends (test 10): an egg's claim and hatch cost
+639 sats of the 808 held for them.
+
+## claimFoenxyzGift
+
+```ts
+export async function claimFoenxyzGift(provider, recipientKey, params: { giftWif, token, note?, feePerKb? }): Promise<{ tx, txId, tokenVouts, changeVout, tokenVout }>
+```
+
+A gift link claimed, paid by the link's own coins alone (found by its key's script), as `claimGiftEdition` claims a
+collection's: an egg is replicated, its copy (output 1) the recipient's; a phoenix, held by the link's key, is
+transferred to the recipient. The change is the recipient's, recorded as the wallet's next coin. A link with no coins
+left says it has been claimed. Its giver takes a bird back the same way, as its own recipient.
 
 ## buildFoenxyzMintTx
 

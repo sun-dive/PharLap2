@@ -34,6 +34,9 @@ export interface StoredToken {
   bonusValue?: string
   /** Block height of the acquiring tx (0/undefined = unconfirmed/newest) — orders the display, esp. after recovery. */
   heightHint?: number
+  /** A foenxyz phoenix given by a gift link, not yet claimed: it sits at the link's key, and its card stays, so its
+   *  holder can show the link again or take the bird back. */
+  gifted?: boolean
 }
 ```
 
@@ -96,6 +99,7 @@ add(token: {
     bonusKind?: 'link' | 'code'
     bonusValue?: string
     heightHint?: number
+    gifted?: boolean
   }): boolean
 ```
 

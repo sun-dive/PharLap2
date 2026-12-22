@@ -10,14 +10,14 @@ import { PharLapStore } from './pharlapStore.js'
 import { createCollection, getSafeUtxos, selectFunding, PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, SPEND_CANCELLED } from './collectionBuilder.js'
 import { readMockupBundle, mintMockupProduct } from './mockupIngest.js'
 import { ratioOf, RATIOS } from './mockup.js'
-import { createEdition, replicateEdition, transferEdition, burnEdition, scanIncomingEditions, resolveHolderEdition, createGiftVouchers, scanGiftVouchers, scanVoucherHashes, sweepGiftVouchers, claimGiftEdition, scanCollectionBuyers, scanMySales,  } from './editionBuilder.js'
+import { createEdition, replicateEdition, transferEdition, burnEdition, scanIncomingEditions, resolveHolderEdition, createGiftVouchers, scanGiftVouchers, deriveVoucherKey, scanVoucherHashes, sweepGiftVouchers, claimGiftEdition, scanCollectionBuyers, scanMySales,  } from './editionBuilder.js'
 import { buildAirgapRequest, buildAirgapPaymentRequest, signAirgapRequest, encodeAirgapRequest, decodeAirgapRequest,  } from './airgap.js'
 import { analyseCosign, cosignTransaction,  } from './cosign.js'
 import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE } from './foenxyz.js'
-import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf } from './foenxyzBuilder.js'
+import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf, claimFoenxyzGift, foenxyzGiftSats } from './foenxyzBuilder.js'
 import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS, FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
@@ -3037,7 +3037,8 @@ function fxFacts(t, s) {
 }
 
 const fxIdsHtml = (t) => `<div class="mono token-ids">utxo <span class="copy-id" data-copy="${t.txId}" title="${t.txId} — click to copy">${short(t.txId)}</span>:${t.outputIndex}</div>`
-const fxNotesHtml = (t, s) => (t.sellerNote ? `<div class="state fx-note">📝 ${escapeHtml(t.sellerNote)}</div>` : '') +
+const fxNotesHtml = (t, s) => (t.gifted ? '<div class="state fx-note">🎁 Given by a link, not yet claimed</div>' : '') +
+  (t.sellerNote ? `<div class="state fx-note">📝 ${escapeHtml(t.sellerNote)}</div>` : '') +
   (t.bonusValue && toHex(s.holder) === pubKeyHex ? `<div class="state fx-note">🎁 Bonus: ${escapeHtml(t.bonusValue)}</div>` : '')
 
 function foenxyzCardEl(t) {
@@ -3076,6 +3077,19 @@ function foenxyzActionsEl(t, s) {
     b.onclick = () => void onFoenxyzSpend(t, spend)
     actions.append(b)
   }
+  const action = (label, name, go) => {
+    const b = document.createElement('button')
+    b.textContent = label
+    b.className = 'secondary'
+    b.dataset.action = name
+    b.onclick = go
+    actions.append(b)
+  }
+  if (t.gifted) {
+    action('📥 Gift link', 'giftlinks', () => void onFxGiftLinks(t))
+    action('♻ Reclaim gift', 'reclaim', () => void onFxReclaimGifts(t))
+    return actions
+  }
   const held = toHex(s.holder) === pubKeyHex
   if (s.phase === FOENXYZ_PHASE.EGG) {
     button('Replicate', 'replicate', true)
@@ -3084,14 +3098,11 @@ function foenxyzActionsEl(t, s) {
     const born = fxBirthTimes.get(fxBirthTxId(t, s))
     if (born != null && fxWhen(born - FX_HATCH_EARLY) == null) button('Hatch', 'hatch')
     button('🔥 Burn', 'burn')
-    for (const [label, action, go] of [['🤝 Onboard partner', 'partner', () => void onFxOnboardPartner(t)], ['📝 Cover note', 'note', () => void onFxCoverNote()]]) {
-      const b = document.createElement('button')
-      b.textContent = label
-      b.className = 'secondary'
-      b.dataset.action = action
-      b.onclick = go
-      actions.append(b)
-    }
+    action('🎁 Gift', 'gift', () => void onFxGift(t))
+    action('📥 Gift links', 'giftlinks', () => void onFxGiftLinks(t))
+    action('♻ Reclaim gifts', 'reclaim', () => void onFxReclaimGifts(t))
+    action('🤝 Onboard partner', 'partner', () => void onFxOnboardPartner(t))
+    action('📝 Cover note', 'note', () => void onFxCoverNote())
   } else if (held) {
     button('Transfer', 'transfer')
     button('Price', 'price')
@@ -3110,6 +3121,7 @@ function foenxyzActionsEl(t, s) {
       }
       actions.append(share)
     }
+    action('🎁 Gift', 'gift', () => void onFxGift(t))
   } else if (s.price > 0) {
     button(`Buy for ${sats(s.price)}`, 'buy', true)
   }
@@ -3122,14 +3134,32 @@ const fxLinkInHash = () => {
   return /^[0-9a-f]{64}:\d+$/.test(v) ? v : null
 }
 
-function showFxCard(t) {
+const fxGiftInHash = () => {
+  const g = new URLSearchParams(location.hash.replace(/^#/, '')).get('g') ?? ''
+  return /^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/.test(g) ? g : null
+}
+
+function showFxCard(t, giftWif = null) {
   const body = $('tokenModalBody')
   body.innerHTML = ''
-  body.append(foenxyzCardEl(t))
+  const card = foenxyzCardEl(t)
+  if (giftWif != null) {
+    card.querySelector('.actions')?.remove()
+    const actions = document.createElement('div')
+    actions.className = 'actions'
+    const claim = document.createElement('button')
+    claim.textContent = '🎁 Claim'
+    claim.dataset.action = 'claim'
+    claim.onclick = () => void onFxClaimGift(t, giftWif)
+    actions.append(claim)
+    card.querySelector('.token-body')?.append(actions)
+  }
+  body.append(card)
   $('tokenModal').style.display = 'flex'
 }
 
 async function openFxLink(outpoint) {
+  const giftWif = fxGiftInHash()
   history.replaceState(null, '', location.pathname + location.search)
   if (provider == null) return
   activateTab('tokens')
@@ -3143,16 +3173,22 @@ async function openFxLink(outpoint) {
     egg = s.phase === FOENXYZ_PHASE.EGG
     tip = await fxTip({ txId, outputIndex: Number(at), lockHex: toHex(out.script), tokenSats: out.value }, toHex(s.holder))
   } catch (e) { setStatus(`It could not be read: ${(e).message}`, 'error'); return }
-  if (tip == null) { setStatus(egg ? 'That egg has left its holder\'s wallet.' : 'That phoenix has left its seller\'s wallet: it was sold or given away.', 'error'); return }
+  if (tip == null) {
+    setStatus(giftWif != null && !egg ? 'That gift has been claimed already, or taken back.' : egg ? 'That egg has left its holder\'s wallet.' : 'That phoenix has left its seller\'s wallet: it was sold or given away.', 'error')
+    return
+  }
   const t = { txId: tip.txId, outputIndex: tip.outputIndex, lockHex: tip.lockHex, tokenSats: tip.tokenSats, kind: FOENXYZ }
   const s = fxState(t)
-  showFxCard(t)
-  setStatus(s.phase !== FOENXYZ_PHASE.PHOENIX ? 'An egg: anyone can replicate it.'
-    : s.price > 0 ? `For sale at ${sats(s.price)}, straight from its holder's wallet.` : 'This phoenix is not for sale.', s.phase === FOENXYZ_PHASE.PHOENIX && !(s.price > 0) ? 'error' : 'info')
+  showFxCard(t, giftWif)
+  if (giftWif != null) setStatus(`🎁 A gift: ${egg ? 'a copy of this egg' : 'this phoenix'} is yours to claim, with no BSV of your own.`, 'ok')
+  else {
+    setStatus(s.phase !== FOENXYZ_PHASE.PHOENIX ? 'An egg: anyone can replicate it.'
+      : s.price > 0 ? `For sale at ${sats(s.price)}, straight from its holder's wallet.` : 'This phoenix is not for sale.', s.phase === FOENXYZ_PHASE.PHOENIX && !(s.price > 0) ? 'error' : 'info')
+  }
   const r = await walkFoenxyz(fxOutpoint(t), fxWalkDeps, { script: t.lockHex, known: fxKnown }).catch(e => ({ result: 'unread', reason: (e).message }))
   fxWalks.set(fxOutpoint(t), { ...r, at: Date.now() })
   fxKeepProved(r.proved ?? [])
-  if ($('tokenModal').style.display === 'flex' && $('tokenModalBody').querySelector('.fx-token')?.dataset.outpoint === fxOutpoint(t)) showFxCard(t)
+  if ($('tokenModal').style.display === 'flex' && $('tokenModalBody').querySelector('.fx-token')?.dataset.outpoint === fxOutpoint(t)) showFxCard(t, giftWif)
 }
 
 function fxWalkSays(t) {
@@ -3277,6 +3313,124 @@ async function fxEchoNote(t) {
   try { const n = readNoteFromTx(await provider.getSourceTransaction(t.txId), FOENXYZ_COLLECTION); if (n && noteHasContent(n)) return n } catch { }
   try { const n = await resolveSellerNote(provider, toHex(fxState(t).holder), FOENXYZ_COLLECTION); if (n && noteHasContent(n)) return n } catch { }
   return undefined
+}
+
+const fxGiftLink = (t, wif) => `${fxBuyLink(t)}&g=${wif}`
+
+const fxGiftKey = (t, s) => fxBirthTxId(t, s)
+const fxGiftAbout = (egg) => (egg
+  ? { note: 'Each link is single-use and holds its own sats. Hand them out (email, DM, in person): each recipient claims a copy of this egg, and can hatch it, with no BSV of their own.', qr: 'Scan to claim a copy of this egg' }
+  : { note: 'The link is single-use. Whoever opens it first gets the bird; until then ♻ Reclaim gift takes it back.', qr: 'Scan to claim this phoenix' })
+const fxTokenOf = (t) => ({ txId: t.txId, outputIndex: t.outputIndex, satoshis: t.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(t.lockHex) })
+
+async function onFxGift(t) {
+  const k = requireKey(); if (k == null) return
+  const s = fxState(t); if (s == null) return
+  const each = foenxyzGiftSats(s, t.tokenSats ?? PHARLAP_OUTPUT_SATS)
+  try {
+    if (s.phase === FOENXYZ_PHASE.EGG) {
+      const countStr = prompt('Make gift links for this egg.\n\n' +
+        `How many? Each link holds ${sats(each)}: enough to claim a copy of this egg and hatch it, with no BSV of their own. ` +
+        'Each claim pays its owner, and you as its holder. Unclaimed links come back with ♻ Reclaim gifts.', '10')
+      if (countStr == null) return
+      const count = Math.max(1, Math.min(500, parseInt(countStr, 10) || 0))
+      if (!confirm(`Fund ${count} gift link${count === 1 ? '' : 's'}?\n\n${sats(count * each)} are locked in them now, and come back with ♻ Reclaim gifts while unclaimed.`)) return
+      setStatus(`Making ${count} gift link${count === 1 ? '' : 's'}…`)
+      const { nextIndex } = await scanGiftVouchers(provider, k, fxGiftKey(t, s))
+      const { fundingTxId, voucherWifs } = await createGiftVouchers(provider, k, { tx1RefHex: fxGiftKey(t, s), startIndex: nextIndex, count, fundEachSats: each })
+      setStatus(`✅ ${count} gift link${count === 1 ? '' : 's'} made (tx ${short(fundingTxId)}). Find them again with 📥 Gift links.`, 'ok')
+      showGiftLinksModal('Egg gift links', voucherWifs.map(wif => fxGiftLink(t, wif)), fxGiftAbout(true))
+      return
+    }
+    setStatus('Preparing the link…')
+    const voucher = deriveVoucherKey(k, fxGiftKey(t, s), (await scanGiftVouchers(provider, k, fxGiftKey(t, s))).nextIndex)
+    const r = await spendFoenxyz(provider, k, {
+      spend: 'transfer', token: fxTokenOf(t), newHolderPubKey: voucher.publicKey(), noticeSats: each,
+      confirmSpend: total => confirm(`Give this phoenix by a link?\n\nIt moves to the link now, with ${sats(each)} to claim it. Whoever opens the link first gets the bird; ` +
+        `until then ♻ Reclaim gift takes it back. This spends ${total.toLocaleString()} sats from your wallet: the ${sats(each)} and the network fee.\n\nProceed?`),
+    })
+    store.markSent(t.txId, t.outputIndex)
+    const out = r.tx.outputs[0]
+    const given = { txId: r.txId, outputIndex: 0, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value, gifted: true }
+    store.add(given)
+    renderTokens(true)
+    showGiftLinksModal('Phoenix gift link', [fxGiftLink(given, voucher.toWif())], fxGiftAbout(false))
+    setStatus('✅ Given by a link: whoever opens it first gets the bird.', 'ok')
+  } catch (e) {
+    const m = (e).message
+    setStatus(m === SPEND_CANCELLED ? 'Cancelled: nothing was spent.' : `The gift could not be made: ${m}`, m === SPEND_CANCELLED ? 'info' : 'error')
+  }
+}
+
+async function onFxGiftLinks(t) {
+  const k = requireKey(); if (k == null) return
+  const s = fxState(t); if (s == null) return
+  const egg = s.phase === FOENXYZ_PHASE.EGG
+  setStatus('Reading your gift links from the chain…')
+  try {
+    const scan = await scanGiftVouchers(provider, k, fxGiftKey(t, s))
+    const live = scan.live.length
+    if (live === 0) {
+      setStatus(!egg ? 'Its link has been claimed.' : scan.claimedCount > 0 ? `No unclaimed gift links left: all ${scan.claimedCount} claimed.` : 'No gift links for this egg yet.', 'info')
+      return
+    }
+    showGiftLinksModal(egg ? 'Egg gift links' : 'Phoenix gift link', scan.live.map(v => fxGiftLink(t, v.wif)), fxGiftAbout(egg))
+    setStatus(!egg ? 'Its link, not yet claimed.' : `${live} unclaimed gift link${live === 1 ? '' : 's'}${scan.claimedCount > 0 ? ` (${scan.claimedCount} claimed)` : ''}.`, 'ok')
+  } catch (e) { setStatus(`Your gift links could not be read: ${(e).message}`, 'error') }
+}
+
+async function onFxReclaimGifts(t) {
+  const k = requireKey(); if (k == null) return
+  const s = fxState(t); if (s == null) return
+  const egg = s.phase === FOENXYZ_PHASE.EGG
+  setStatus('Reading your gift links from the chain…')
+  try {
+    const scan = await scanGiftVouchers(provider, k, fxGiftKey(t, s))
+    const live = scan.live.length
+    if (live === 0) { setStatus(egg ? 'No unclaimed gift links to reclaim.' : 'Its link has been claimed already.', 'info'); return }
+    if (egg) {
+      if (!confirm(`Reclaim ${live} unclaimed gift link${live === 1 ? '' : 's'}? They stop working, and their sats come back to this wallet.`)) return
+      setStatus('Reclaiming…')
+      const r = await sweepGiftVouchers(provider, k, scan.live)
+      setStatus(r == null ? 'Nothing to reclaim.' : `♻ ${r.swept} link${r.swept === 1 ? '' : 's'} reclaimed: ${sats(r.reclaimedSats)} back.`, 'ok')
+      return
+    }
+    if (!confirm('Take this phoenix back? Its link stops working.')) return
+    setStatus('Taking it back…')
+    const r = await claimFoenxyzGift(provider, k, { giftWif: scan.live[0].wif, token: fxTokenOf(t) })
+    store.markSent(t.txId, t.outputIndex)
+    store.add({ txId: r.txId, outputIndex: 0, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(r.tx.outputs[0].script), tokenSats: r.tx.outputs[0].value })
+    renderTokens(true)
+    setStatus('♻ Taken back: the phoenix is yours again, and its link no longer works.', 'ok')
+  } catch (e) { setStatus(`It could not be done: ${(e).message}`, 'error') }
+}
+
+async function onFxClaimGift(t, giftWif) {
+  const k = requireKey(); if (k == null) return
+  const s = fxState(t); if (s == null) return
+  const egg = s.phase === FOENXYZ_PHASE.EGG
+  if (!confirm(`Add this gift to your wallet now?\n\n${fxWalkSays(t)}It is claimed to the wallet on THIS browser and device: make sure this is where you want to keep it.\n\nOr cancel, and claim it later, on another browser or device, from the same link.`)) {
+    setStatus('Your gift is still waiting: claim it any time from this link.')
+    return
+  }
+  if (needsSeedBackup()) {
+    await new Promise(resolve => showSeedModal(words ?? '', {
+      gated: true,
+      intro: 'First, secure your new wallet: this seed phrase is the ONLY key to the gift you are about to claim. Write it down before it is added to your wallet.',
+      onDone: () => resolve(),
+    }))
+  }
+  setStatus('🎁 Claiming your gift…')
+  try {
+    const note = egg ? await fxEchoNote(t) : undefined
+    const token = { txId: t.txId, outputIndex: t.outputIndex, satoshis: t.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(t.lockHex) }
+    const r = await claimFoenxyzGift(provider, k, { giftWif, token, note })
+    const out = r.tx.outputs[r.tokenVout]
+    store.add({ txId: r.txId, outputIndex: r.tokenVout, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value, ...fxNoteFields(note) })
+    closeTokenModal()
+    renderTokens(true)
+    setStatus(`✅ ${egg ? 'Your egg is' : 'Your phoenix is'} in your wallet.`, 'ok')
+  } catch (e) { setStatus(`The gift could not be claimed: ${(e).message}`, 'error') }
 }
 
 async function onFxCoverNote() {
@@ -5031,7 +5185,7 @@ async function onReclaimGifts(t) {
   }
 }
 
-function showGiftLinksModal(title, links) {
+function showGiftLinksModal(title, links, opts = {}) {
   const overlay = document.createElement('div')
   overlay.className = 'modal'
   const rows = links.map((l, i) =>
@@ -5044,7 +5198,7 @@ function showGiftLinksModal(title, links) {
     '<div class="row" style="margin-bottom:10px"><button class="gift-copyall">Copy all</button>' +
     '<button class="secondary gift-download">Download .txt</button></div>' +
     `<div class="gift-list">${rows}</div>` +
-    '<p class="muted" style="font-size:11px;margin-top:10px">Each link is single-use and pre-funded. Hand them out (email, DM, in person); the recipient claims a free copy and can resell it — your publisher fee returns on every resale.</p>' +
+    `<p class="muted" style="font-size:11px;margin-top:10px">${escapeHtml(opts.note ?? 'Each link is single-use and pre-funded. Hand them out (email, DM, in person); the recipient claims a free copy and can resell it — your publisher fee returns on every resale.')}</p>` +
     '</div>'
   const close = () => overlay.remove()
   overlay.addEventListener('click', e => { if (e.target === overlay) close() })
@@ -5057,7 +5211,7 @@ function showGiftLinksModal(title, links) {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   })
   overlay.querySelectorAll('.gift-qr').forEach(b => b.addEventListener('click', () => {
-    showQrModal('Scan to claim a free copy', links[parseInt((b).dataset.i ?? '0', 10)])
+    showQrModal(opts.qr ?? 'Scan to claim a free copy', links[parseInt((b).dataset.i ?? '0', 10)])
   }))
   document.body.append(overlay)
 }
