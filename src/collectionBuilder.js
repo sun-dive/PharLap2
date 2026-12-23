@@ -156,6 +156,23 @@ export function spentSats(selected, finalChangeSats) {
   return selected.reduce((s, u) => s + u.satoshis, 0) - finalChangeSats
 }
 
+export const CLAIM_TRIES = 3
+export const CLAIM_PAUSE_MS = 1500
+const SPENT_ALREADY = /missing ?inputs|missingorspent|mempool-conflict|double.?spend/i
+
+export async function sendRebuilding(provider, build, rebuild) {
+  for (let tries = 1; ; tries++) {
+    const built = await build()
+    try {
+      await provider.broadcast(built.tx.hex())
+      return built
+    } catch (e) {
+      if (!rebuild || tries >= CLAIM_TRIES || !SPENT_ALREADY.test(String(e?.message ?? e))) throw e
+    }
+    await new Promise((resolve) => setTimeout(resolve, CLAIM_PAUSE_MS * tries))
+  }
+}
+
 export async function createCollection(
   provider,
   key,

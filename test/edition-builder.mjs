@@ -20,7 +20,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Signer, txidToWire } from '../impl/js/signer.mjs'
+import { Signer, txidToWire, wireToTxid } from '../impl/js/signer.mjs'
 import { Tx, preimage } from '../impl/js/transaction.mjs'
 import { Script, LockingScript } from '../impl/js/script.mjs'
 import { toHex, fromHex } from '../impl/js/bytes.mjs'
@@ -206,6 +206,46 @@ let editionLock
      `★★ …and the signature really does vary in length across them (${[...sigLens].sort().join(', ')} bytes) — so the fixed estimate is doing real work`)
 }
 
+// ── ★★★ 6 · GIFT LINKS FROM ONE EDITION, CLAIMED AT ONCE ────────────────────────────────────────────
+// ⚠ Every claim spends the edition's one output and makes it anew, so two claims sent close together meet on it.
+//   The net below refuses a spend of an output already spent, with the relays' own words.
+{
+  const realTimeout = globalThis.setTimeout, pauses = []
+  globalThis.setTimeout = (f, ms) => { pauses.push(ms); return realTimeout(f, 0) }
+  const spends = (tx) => tx.inputs.map((i) => `${wireToTxid(i.txid)}:${i.vout}`)
+  const E0 = { txId: 'cc'.repeat(31) + '03', outputIndex: 0, lockHex: toHex(Uint8Array.from(editionLock)) }
+  const gifts = [71, 72].map((n) => Signer.fromSeed(new Uint8Array(64).fill(n)))
+  const friends = [73, 74].map((n) => Signer.fromSeed(new Uint8Array(64).fill(n)))
+  const coinOf = (i) => ({ txId: (i + 1).toString(16).padStart(2, '0').repeat(32), outputIndex: 0, satoshis: 20000, script: '' })
+  const txs = new Map([[E0.txId, { outputs: [{ value: 1000 }] }]]), spent = new Set(), sent = []
+  const net = {
+    getUnspentByScriptHash: async (hash) =>
+      gifts.flatMap((g, i) => (EB.wocScriptHash(g.lockingScript()) === hash ? [coinOf(i)] : [])).filter((u) => !spent.has(`${u.txId}:0`)),
+    getSourceTransaction: async (id) => txs.get(id),
+    broadcast: async (hex) => {
+      const tx = Tx.parse(hex)
+      if (spends(tx).some((o) => spent.has(o))) throw new Error(`Broadcast rejected by all relays (${tx.txid()}): WoC 400: 258: txn-mempool-conflict | BananaBlocks 400: Missing inputs`)
+      for (const o of spends(tx)) spent.add(o)
+      txs.set(tx.txid(), tx)
+      sent.push(tx)
+      return tx.txid()
+    },
+    registerPendingTx: () => {},
+  }
+  const claim = (i, latest) => EB.claimGiftEdition(net, friends[i], { giftWif: gifts[i].toWif(), editionTxId: E0.txId, editionOutputIndex: 0, editionLockHex: E0.lockHex, latest })
+    .catch((e) => e)
+  const first = await claim(0, async () => E0)
+  const E1 = first instanceof Error ? null : { txId: first.txId, outputIndex: 0, lockHex: E0.lockHex }
+  let reads = 0
+  const second = await claim(1, async () => (reads++ === 0 ? E0 : E1))
+  const landed = sent[1]
+  const replica = landed == null ? null : CV.parseEditionScript(LockingScript.fromBinary(landed.outputs[1].script))
+  ok(E1 != null && !(second instanceof Error) && sent.length === 2 && spends(landed)[0] === `${E1.txId}:0` && pauses.length === 1 &&
+     replica?.ownerPubKeyHex === toHex(friends[1].publicKey()) && second.replicaOutpoint.txId === landed.txid(),
+     `★★★ two gift links from one edition, claimed at once: the second, refused, reads the edition again after a pause (${pauses[0]} ms) and lands on the output the first left, its copy the second friend's`)
+  globalThis.setTimeout = realTimeout
+}
+
 rmSync(tmp, { recursive: true, force: true })
-console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [edition covenants · mint, replicate, transfer, burn]`)
+console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [edition covenants · mint, replicate, transfer, burn, gift claims]`)
 process.exit(fail === 0 ? 0 : 1)

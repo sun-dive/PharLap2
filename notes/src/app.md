@@ -2827,6 +2827,8 @@ async function onFxClaimGift(t: StoredToken, giftWif: string): Promise<void>
 🎁 Claim, on a gift link's card, as a collection's gift is claimed: its confirm says what the walk found (`fxWalkSays`);
 a wallet not yet backed up shows its seed phrase first, gated; then the claim, paid by the link alone
 (`claimFoenxyzGift`), an egg's copy carrying the note the egg came with (`fxEchoNote`); the new token kept in My NFTs.
+The claim follows the token from the card's output to its latest (`fxTip`) as it is built, since writing the seed down
+can take minutes and other links from the same egg may be claimed meanwhile.
 
 ## onFxCoverNote
 
@@ -4270,7 +4272,8 @@ async function onGetCopy(): Promise<void>
 At `if (cvGiftWif) {`:
 
 ── Gift claim: a funded voucher (in the link) pays the whole tx; the recipient just owns the copy.
-   No price prompt, no fund check, works for a brand-new or existing wallet.
+   No price prompt, no fund check, works for a brand-new or existing wallet. The seller's edition is found again
+   as the claim is built (`resolveHolderEdition`), as other gift links from it may have been claimed meanwhile.
 
 At `return`:
 

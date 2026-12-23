@@ -262,6 +262,28 @@ export function spentSats(selected: Array<{ satoshis: number }>, finalChangeSats
 
 Net sats leaving the wallet for a flow = the selected funding minus the final change output.
 
+## CLAIM_TRIES
+
+```ts
+export const CLAIM_TRIES = 3
+export const CLAIM_PAUSE_MS = 1500
+```
+
+How often `sendRebuilding` sends before it gives up, and its first pause: each pause is `CLAIM_PAUSE_MS` times the
+tries so far (1.5 s, then 3 s), time for the relays to show the spend that got in first.
+
+## sendRebuilding
+
+```ts
+export async function sendRebuilding(provider, build: () => Promise<{ tx }>, rebuild: boolean): Promise<{ tx }>
+```
+
+Builds a transaction and sends it. Many gift links can copy one token, and every claim spends the token's one output
+and makes it anew, so two claims sent close together meet on it: the relays refuse the later one (`Missing inputs`,
+`txn-mempool-conflict`, `missingorspent`, a double spend). With `rebuild`, a refusal of that kind pauses and builds
+again, so the claim reads the token's latest output and sends on it, up to `CLAIM_TRIES` sends. Any other refusal, or
+the last, is thrown as it came.
+
 ## CollectionResult
 
 ```ts

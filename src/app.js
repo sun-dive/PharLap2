@@ -3470,7 +3470,12 @@ async function onFxClaimGift(t, giftWif) {
   try {
     const note = egg ? await fxEchoNote(t) : undefined
     const token = { txId: t.txId, outputIndex: t.outputIndex, satoshis: t.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(t.lockHex) }
-    const r = await claimFoenxyzGift(provider, k, { giftWif, token, note })
+    const latest = async () => {
+      const at = await fxTip(t, toHex(s.holder))
+      if (at == null) throw new Error(egg ? 'That egg has left its holder\'s wallet.' : 'That gift has been claimed already, or taken back.')
+      return { txId: at.txId, outputIndex: at.outputIndex, satoshis: at.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(at.lockHex) }
+    }
+    const r = await claimFoenxyzGift(provider, k, { giftWif, token, note, latest })
     const out = r.tx.outputs[r.tokenVout]
     store.add({ txId: r.txId, outputIndex: r.tokenVout, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value, ...fxNoteFields(note) })
     closeTokenModal()
@@ -5046,6 +5051,11 @@ async function onGetCopy() {
       setCvStatus('🎁 Claiming your free copy…')
       const claimed = await claimGiftEdition(provider, k, {
         giftWif: cvGiftWif, editionTxId: tip.txId, editionOutputIndex: tip.outputIndex, editionLockHex: tip.lockHex, note: giftNote ?? undefined,
+        latest: async () => {
+          const at = await resolveHolderEdition(provider, { tx1RefHex: info.tx1Ref, holderPubKeyHex: sellerPub, templateCovenantHex: info.covenantHex })
+          if (!at) throw new Error('This seller has no edition available right now.')
+          return at
+        },
       })
       storeEdition({ txId: claimed.replicaOutpoint.txId, outputIndex: claimed.replicaOutpoint.outputIndex, lockHex: claimed.lockHex },
         info.tx1Ref, info.name, tip.terms, giftNote)

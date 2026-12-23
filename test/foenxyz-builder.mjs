@@ -36,7 +36,7 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { Signer } from '../impl/js/signer.mjs'
+import { Signer, wireToTxid } from '../impl/js/signer.mjs'
 import { Tx, preimage, dsha256 } from '../impl/js/transaction.mjs'
 import { fromHex, toHex, reversed, readU32LE } from '../impl/js/bytes.mjs'
 import { LockingScript } from '../impl/js/script.mjs'
@@ -610,6 +610,64 @@ const built = cases.filter((c) => c.r)
      pending[0].spent.some((o) => o.txId === linkId), "★ claimFoenxyzGift, as the page calls it: the link's coin found by its key, that same claim sent, the change the friend's next coin")
   const none = await tryIt(() => B.claimFoenxyzGift({ ...net, getUnspentByScriptHash: async () => [] }, FRIEND, { giftWif: GIFT.toWif(), token: eggToken }))
   ok(none instanceof Error && none.message === 'This gift has already been claimed.' && sent.length === 1, 'a link already claimed says so, and nothing is sent')
+
+  // Many links from one egg: every claim spends the egg's one output and makes it anew, so claims sent close together
+  // meet on it. The net below refuses a spend of an output already spent, with the relays' own words.
+  const realTimeout = globalThis.setTimeout, pauses = []
+  globalThis.setTimeout = (f, ms) => { pauses.push(ms); return realTimeout(f, 0) }
+  const spends = (tx) => tx.inputs.map((i) => `${wireToTxid(i.txid)}:${i.vout}`)
+  const SPENT = (tx) => `Broadcast rejected by all relays (${tx.txid()}): WoC 400: 258: txn-mempool-conflict | BananaBlocks 400: Missing inputs`
+  const links = [43, 44, 45].map((n) => ({ key: keyOf(n), coin: { txId: toHex(sha(`link ${n}`)), outputIndex: 0, satoshis: eggSats, script: '' } }))
+  const people = [46, 47, 48].map(keyOf)
+  const crowd = { spent: new Set(), sent: [], registerPendingTx: () => {} }
+  crowd.getUnspentByScriptHash = async (hash) =>
+    links.filter((l) => B.scriptHashOf(l.key.lockingScript()) === hash && !crowd.spent.has(`${l.coin.txId}:0`)).map((l) => l.coin)
+  crowd.broadcast = async (hex) => {
+    const tx = Tx.parse(hex)
+    if (spends(tx).some((o) => crowd.spent.has(o))) throw new Error(SPENT(tx))
+    for (const o of spends(tx)) crowd.spent.add(o)
+    crowd.sent.push(tx)
+    return tx.txid()
+  }
+  const eggAt = (tx) => ({ txId: tx.txid(), outputIndex: 0, satoshis: tx.outputs[0].value, lockBytes: tx.outputs[0].script })
+  const claimBy = (i, latest) => tryIt(() => B.claimFoenxyzGift(crowd, people[i], { giftWif: links[i].key.toWif(), token: eggToken, latest }))
+  await claimBy(0, async () => eggToken)
+  const e1 = eggAt(crowd.sent[0])
+  const second = await claimBy(1, async () => e1)
+  const e2 = crowd.sent[1] ? eggAt(crowd.sent[1]) : null
+  ok(!(second instanceof Error) && crowd.sent.length === 2 && spends(crowd.sent[1])[0] === `${e1.txId}:0` && pauses.length === 0,
+     "★★ two links from one egg, the second opened before the first was claimed: the egg read again just before sending, so the second claims from the egg the first left, sent once")
+  let reads = 0
+  const third = await claimBy(2, async () => (reads++ === 0 ? e1 : e2))
+  const landed = crowd.sent[2]
+  ok(!(third instanceof Error) && e2 != null && landed != null && spends(landed)[0] === `${e2.txId}:0` && pauses.length === 1 &&
+     toHex(F.parseFoenxyzScript(landed.outputs[1].script).holder) === toHex(pub(people[2])),
+     `★★★ a claim beaten to the egg by a moment: refused, the egg read again after a pause (${pauses[0]} ms), sent again on its new output, the copy the third person's`)
+
+  const shared = keyOf(49), sharedCoin = { txId: toHex(sha('a shared link')), outputIndex: 0, satoshis: eggSats, script: '' }
+  let left = [sharedCoin], sends = 0
+  const takenMeanwhile = {
+    getUnspentByScriptHash: async () => left,
+    broadcast: async (hex) => { sends++; left = []; throw new Error(SPENT(Tx.parse(hex))) },
+    registerPendingTx: () => {},
+  }
+  const lost = await tryIt(() => B.claimFoenxyzGift(takenMeanwhile, people[0], { giftWif: shared.toWif(), token: eggToken, latest: async () => eggToken }))
+  ok(lost instanceof Error && lost.message === 'This gift has already been claimed.' && sends === 1,
+     '★★ one link, shared, claimed by someone else between tries: first to claim wins, and the other is told so')
+  const refusing = (why) => ({ getUnspentByScriptHash: async () => [sharedCoin], broadcast: async () => { sends++; throw new Error(why) }, registerPendingTx: () => {} })
+  sends = 0
+  const other = await tryIt(() => B.claimFoenxyzGift(refusing('Broadcast rejected by all relays (x): WoC 400: 16: mandatory-script-verify-flag-failed'), people[0],
+    { giftWif: shared.toWif(), token: eggToken, latest: async () => eggToken }))
+  ok(other instanceof Error && /mandatory-script-verify-flag-failed/.test(other.message) && sends === 1, 'a refusal for any other reason is shown as it is, and not sent again')
+  sends = 0
+  const beaten = await tryIt(() => B.claimFoenxyzGift(refusing('Broadcast rejected by all relays (x): WoC 400: 258: txn-mempool-conflict'), people[0],
+    { giftWif: shared.toWif(), token: eggToken, latest: async () => eggToken }))
+  ok(beaten instanceof Error && /txn-mempool-conflict/.test(beaten.message) && sends === CB.CLAIM_TRIES,
+     `beaten on every try: it stops after ${CB.CLAIM_TRIES} and shows the refusal`)
+  sends = 0
+  const once = await tryIt(() => B.claimFoenxyzGift(refusing('Broadcast rejected by all relays (x): WoC 400: Missing inputs'), people[0], { giftWif: shared.toWif(), token: eggToken }))
+  ok(once instanceof Error && sends === 1, 'with no way to read the egg again, a refused claim is sent once, as before')
+  globalThis.setTimeout = realTimeout
 }
 
 // ── 11 · MESSAGING: AN EGG'S LINE FOR ITS THREADS ROOM, AND THE EGG SALES THE SALES TAB AND 👥 BUYERS FIND ───────────

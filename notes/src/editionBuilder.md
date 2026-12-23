@@ -641,12 +641,16 @@ export async function claimGiftEdition(provider: WalletProvider, ownerKey: Signe
   editionSourceTx?: Tx
   note?: SellerNote
   feePerKb?: number
+  latest?: () => Promise<{ txId: string; outputIndex: number; lockHex: string }>
 }): Promise<{ txId: string; replicaOutpoint: { txId: string; outputIndex: number }; lockHex: string }>
 ```
 
 Recipient: claim a gift edition with a funded voucher key. The voucher signs the funding (pays the fee +
 price), but the replica is owned by `ownerKey` (the recipient's own wallet) and change tops them up.
 Works for a brand-new OR existing wallet. Throws if the voucher has already been spent (single-use).
+
+With `latest`, the holder's edition is read just before the claim is built, and a claim that another got in ahead
+of is built again on the edition's new output (`sendRebuilding`), the voucher's coins read again each time.
 
 At `let rep`:
 

@@ -19,7 +19,7 @@ import {
 } from './covenant.js'
 import {
   PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding, buildTemplateTx, sha256Hex,
-  SPEND_CANCELLED, spentSats, addFunding, signFunding, UNLOCK_P2PKH,
+  SPEND_CANCELLED, spentSats, addFunding, signFunding, UNLOCK_P2PKH, sendRebuilding,
 } from './collectionBuilder.js'
 import { encodeTokenRules, buildNoteScript, RESTRICTION_REPLICABLE, RESTRICTION_ENCRYPTED, RESTRICTION_COMPRESSED } from './tokenCodec.js'
 import { compressIfSmaller } from './compress.js'
@@ -446,30 +446,36 @@ export async function sweepGiftVouchers(
 export async function claimGiftEdition(provider, ownerKey, params) {
   const giftKey = Signer.fromWif(params.giftWif)
   const giftScript = p2pkhScript(hash160Bytes(Array.from(giftKey.publicKey())))
-  const giftUtxos = await provider.getUnspentByScriptHash(wocScriptHash(giftScript))
-  if (giftUtxos.length === 0) throw new Error('This free copy has already been claimed.')
-  const funding = await toFundingInputs(provider, giftUtxos)
-
-  const lockBytes = hexBytes(params.editionLockHex)
-  const parsed = parseEditionScript(LockingScript.fromBinary(Uint8Array.from(lockBytes)))
-  if (parsed == null) throw new Error('claimGiftEdition: not an edition covenant')
-  const sourceTx = params.editionSourceTx ?? await provider.getSourceTransaction(params.editionTxId)
-  const tokenSats = sourceTx.outputs[params.editionOutputIndex]?.value ?? PHARLAP_OUTPUT_SATS
-  const edition = { txId: params.editionTxId, outputIndex: params.editionOutputIndex, satoshis: tokenSats, lockBytes }
   const ownerPub = Array.from(ownerKey.publicKey())
   const changeAddress = ownerKey.address()
 
-  let rep
-  {
-    const terms = {
-      publisherPubKeyHash: parsed.terms.publisherPubKeyHash, publisherFeeSats: parsed.terms.publisherFeeSats,
-      holderFeeSats: parsed.terms.holderFeeSats, tokenSats,
+  const { at, giftUtxos, ...rep } = await sendRebuilding(provider, async () => {
+    const giftUtxos = await provider.getUnspentByScriptHash(wocScriptHash(giftScript))
+    if (giftUtxos.length === 0) throw new Error('This free copy has already been claimed.')
+    const funding = await toFundingInputs(provider, giftUtxos)
+
+    const at = params.latest == null
+      ? { txId: params.editionTxId, outputIndex: params.editionOutputIndex, lockHex: params.editionLockHex }
+      : await params.latest()
+    const lockBytes = hexBytes(at.lockHex)
+    const parsed = parseEditionScript(LockingScript.fromBinary(Uint8Array.from(lockBytes)))
+    if (parsed == null) throw new Error('claimGiftEdition: not an edition covenant')
+    const sourceTx = (at.txId === params.editionTxId ? params.editionSourceTx : undefined) ?? await provider.getSourceTransaction(at.txId)
+    const tokenSats = sourceTx.outputs[at.outputIndex]?.value ?? PHARLAP_OUTPUT_SATS
+    const edition = { txId: at.txId, outputIndex: at.outputIndex, satoshis: tokenSats, lockBytes }
+
+    let rep
+    {
+      const terms = {
+        publisherPubKeyHash: parsed.terms.publisherPubKeyHash, publisherFeeSats: parsed.terms.publisherFeeSats,
+        holderFeeSats: parsed.terms.holderFeeSats, tokenSats,
+      }
+      rep = await buildReplicateTx({ edition, terms, buyerKey: giftKey, funding, ownerPubKey: ownerPub, changeAddress, note: params.note, feePerKb: params.feePerKb })
     }
-    rep = await buildReplicateTx({ edition, terms, buyerKey: giftKey, funding, ownerPubKey: ownerPub, changeAddress, note: params.note, feePerKb: params.feePerKb })
-  }
-  await provider.broadcast(rep.tx.hex())
+    return { ...rep, at, giftUtxos }
+  }, params.latest != null)
   provider.registerPendingTx(rep.txId,
-    [{ txId: params.editionTxId, outputIndex: params.editionOutputIndex }, ...giftUtxos.map(u => ({ txId: u.txId, outputIndex: u.outputIndex }))],
+    [{ txId: at.txId, outputIndex: at.outputIndex }, ...giftUtxos.map(u => ({ txId: u.txId, outputIndex: u.outputIndex }))],
     rep.changeVout != null ? { outputIndex: rep.changeVout, satoshis: rep.tx.outputs[rep.changeVout].value ?? 0 } : undefined)
   return {
     txId: rep.txId, replicaOutpoint: { txId: rep.txId, outputIndex: rep.replicaVout },

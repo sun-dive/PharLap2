@@ -174,13 +174,17 @@ phoenix, the claim's 1-sat notice and one spend's fee. Measured on real spends (
 ## claimFoenxyzGift
 
 ```ts
-export async function claimFoenxyzGift(provider, recipientKey, params: { giftWif, token, note?, feePerKb? }): Promise<{ tx, txId, tokenVouts, changeVout, tokenVout }>
+export async function claimFoenxyzGift(provider, recipientKey, params: { giftWif, token, note?, feePerKb?, latest?: () => Promise<token> }): Promise<{ tx, txId, tokenVouts, changeVout, tokenVout }>
 ```
 
 A gift link claimed, paid by the link's own coins alone (found by its key's script), as `claimGiftEdition` claims a
 collection's: an egg is replicated, its copy (output 1) the recipient's; a phoenix, held by the link's key, is
 transferred to the recipient. The change is the recipient's, recorded as the wallet's next coin. A link with no coins
 left says it has been claimed. Its giver takes a bird back the same way, as its own recipient.
+
+With `latest`, the token is read just before the claim is built, not taken from `token`, and a claim that another got
+in ahead of is built again on the token's new output (`sendRebuilding`): many links from one egg can be claimed at
+once. The link's coins are read again each time, so a link claimed meanwhile says so: first to claim wins.
 
 ## buildFoenxyzMintTx
 

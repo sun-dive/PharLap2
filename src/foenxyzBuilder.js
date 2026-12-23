@@ -9,6 +9,7 @@ import { p2pkhScript, serializeOutput } from './covenant.js'
 import { hash160Bytes } from './bytes.js'
 import {
   PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH, getSafeUtxos, selectFunding, spentSats, SPEND_CANCELLED,
+  sendRebuilding,
 } from './collectionBuilder.js'
 import { foenxyzScript, parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE, FOENXYZ_INPUTS } from './foenxyz.js'
 import { buildNoteScript } from './tokenCodec.js'
@@ -222,17 +223,20 @@ export function foenxyzGiftSats(s, bond, feePerKb = DEFAULT_FEE_PER_KB) {
 
 export async function claimFoenxyzGift(provider, recipientKey, params) {
   const giftKey = Signer.fromWif(params.giftWif)
-  const coins = await provider.getUnspentByScriptHash(scriptHashOf(p2pkhScript(hash160Bytes(giftKey.publicKey()))))
-  if (coins.length === 0) throw new Error('This gift has already been claimed.')
-  const s = parseFoenxyzScript(Uint8Array.from(params.token.lockBytes))
-  if (s == null) throw new Error('foenxyz: not a token this wallet reads')
-  const spend = s.phase === EGG ? 'replicate' : 'transfer'
-  const r = await buildFoenxyzSpendTx({
-    spend, token: params.token, key: giftKey, funding: coins.map((utxo) => ({ utxo })), newHolderPubKey: recipientKey.publicKey(),
-    changeAddress: recipientKey.address(), note: params.note, feePerKb: params.feePerKb,
-  })
-  await provider.broadcast(r.tx.hex())
-  provider.registerPendingTx(r.txId, [{ txId: params.token.txId, outputIndex: params.token.outputIndex }, ...coins.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
+  const { token, coins, spend, ...r } = await sendRebuilding(provider, async () => {
+    const coins = await provider.getUnspentByScriptHash(scriptHashOf(p2pkhScript(hash160Bytes(giftKey.publicKey()))))
+    if (coins.length === 0) throw new Error('This gift has already been claimed.')
+    const token = params.latest == null ? params.token : await params.latest()
+    const s = parseFoenxyzScript(Uint8Array.from(token.lockBytes))
+    if (s == null) throw new Error('foenxyz: not a token this wallet reads')
+    const spend = s.phase === EGG ? 'replicate' : 'transfer'
+    const built = await buildFoenxyzSpendTx({
+      spend, token, key: giftKey, funding: coins.map((utxo) => ({ utxo })), newHolderPubKey: recipientKey.publicKey(),
+      changeAddress: recipientKey.address(), note: params.note, feePerKb: params.feePerKb,
+    })
+    return { ...built, token, coins, spend }
+  }, params.latest != null)
+  provider.registerPendingTx(r.txId, [{ txId: token.txId, outputIndex: token.outputIndex }, ...coins.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
     r.changeVout != null ? { outputIndex: r.changeVout, satoshis: r.tx.outputs[r.changeVout].value } : undefined)
   return { ...r, tokenVout: spend === 'replicate' ? 1 : 0 }
 }
