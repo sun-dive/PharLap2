@@ -169,7 +169,7 @@ blinded call cost **0.998×** the unblinded one. Every test stayed green through
 invisible in the result; that is the whole point of it.
 
 ⇒ `test/blinding.mjs` therefore **measures** rather than reads: it counts point operations, and reads
-back the scalar the ladder was actually handed through a seam. Fifteen mutants are written against it,
+back the scalar the ladder was actually handed through a logpoint on the shipped file. Fifteen mutants are written against it,
 including the original bug and the bit-length leak. Fourteen fail the suite. The one that survives is
 the degenerate branch in Jacobian addition, unreachable from the ladder's only call site, and it is
 labelled as untested in the source rather than left to look covered.

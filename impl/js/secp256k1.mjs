@@ -10,12 +10,8 @@ export const G = { x: Gx, y: Gy }
 
 const mod = (a, m = P) => ((a % m) + m) % m
 
-let LAST_BASE = 0n
-export const lastModPowBase = () => LAST_BASE
-
 function modPow(base, exp, m) {
   let r = 1n, b = mod(base, m)
-  LAST_BASE = b
   while (exp > 0n) {
     if (exp & 1n) r = (r * b) % m
     b = (b * b) % m
@@ -95,9 +91,6 @@ const jToAffine = ({ X, Y, Z }) => {
   return { x: mod(X * zi2), y: mod(Y * zi2 * zi) }
 }
 
-let LAST_SCALAR = 0n
-export const lastLadderScalar = () => LAST_SCALAR
-
 function mulLadder(k, p, width) {
   const R = [J_INF, { X: p.x, Y: p.y, Z: 1n }]
   for (let i = width - 1; i >= 0; i--) {
@@ -133,8 +126,7 @@ export function mulBlinded(k, p = G, rand = rand8) {
   let b = 0n
   for (const byte of rand(8)) b = (b << 8n) | BigInt(byte)
   if (b === 0n) b = 1n
-  LAST_SCALAR = k + b * N
-  return mulLadder(LAST_SCALAR, p, LADDER_WIDTH)
+  return mulLadder(k + b * N, p, LADDER_WIDTH)
 }
 
 export function invNBlinded(k, rand = rand8) {

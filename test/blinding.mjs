@@ -7,17 +7,24 @@
  *   does redundant work returns the same point as one that does not. An earlier attempt at blinding was
  *   INERT FOR A DAY - it called a multiply that reduced `k + b·n` straight back to `k` - and every suite
  *   stayed green throughout. So everything below is a MEASUREMENT: point operations counted, and the
- *   scalar actually handed to the ladder read back through a seam.
+ *   scalar actually handed to the ladder read back through a logpoint.
  *
  * ⚠⚠ AND THE MEASUREMENT CHANGED WHEN THE LADDER DID. The previous version of this file proved blinding
  *   by showing the work VARIED between calls. That test is now wrong in the other direction: a fixed
  *   ladder does identical work every time on purpose. ⇒ Constant work is now the claim, and blinding is
  *   proved from the scalar instead.
+ *
+ * ★★ THE LOGPOINTS ARE ON THE FILE THAT SHIPS, UNCHANGED. Node's own debugger sets a breakpoint whose
+ *   condition records a value and returns false, so it never stops. ⚠ The file keeps no secret for a
+ *   test: every script in the page can import it, and `k + b·n` gives back `k` with one `mod n`.
  */
+import { Session } from 'node:inspector/promises'
+import { readFileSync } from 'node:fs'
 import {
-  N, G, mul, mulBlinded, invN, invNBlinded, addCount, lastModPowBase, lastLadderScalar,
+  N, G, mul, mulBlinded, invN, invNBlinded, addCount,
 } from '../impl/js/secp256k1.mjs'
 import { sign, verifyDigest, publicKey } from '../impl/js/ecdsa.mjs'
+import { rfc6979k } from '../impl/js/rfc6979.mjs'
 import { fromSeed } from '../impl/js/bip32.mjs'
 import { encrypt } from '../impl/js/ecies.mjs'
 import { fromHex, toHex } from '../impl/js/bytes.mjs'
@@ -27,6 +34,32 @@ const ok = (c, w) => { c ? pass++ : (fail++, console.log(`  ✗ ${w}`)) }
 
 /** point operations performed by one call */
 const adds = f => { const before = addCount(); f(); return addCount() - before }
+
+/* ★ A logpoint: each time the line after `anchor` runs, `expr` is evaluated there and recorded. The
+   condition returns false, so the debugger never stops. ⚠ The anchor must be in the file exactly once
+   and the logpoint must land on the line after it, or the test stops here. */
+const SHIPPED = new URL('../impl/js/secp256k1.mjs', import.meta.url)
+const shippedLines = readFileSync(SHIPPED, 'utf8').split('\n')
+const debug = new Session()
+debug.connect()
+await debug.post('Debugger.enable')
+let logpoints = 0
+async function logpoint(anchor, expr) {
+  const at = shippedLines.flatMap((line, i) => (line.startsWith(anchor) ? [i] : []))
+  if (at.length !== 1) throw new Error(`"${anchor}" is in secp256k1.mjs ${at.length} times, not once`)
+  const name = `__logpoint${logpoints++}`
+  const seen = globalThis[name] = []
+  const { locations } = await debug.post('Debugger.setBreakpointByUrl', {
+    url: SHIPPED.href, lineNumber: at[0] + 1, condition: `(globalThis.${name}.push(${expr}), false)`,
+  })
+  if (locations.length !== 1 || locations[0].lineNumber !== at[0] + 1)
+    throw new Error(`the logpoint after "${anchor}" did not land on its line`)
+  return seen
+}
+
+/** every scalar the ladder is handed, and every base modPow is handed, in order */
+const ladderScalars = await logpoint('function mulLadder(k, p, width) {', 'k')
+const modPowBases = await logpoint('function modPow(base, exp, m) {', 'base')
 
 const D = BigInt('0x' + 'c0ffee'.padStart(64, '1'))
 const DIGEST = fromHex('7f'.repeat(32))
@@ -90,12 +123,14 @@ const DIGEST = fromHex('7f'.repeat(32))
 // ── ★★★ 3 · THE BLINDING IS STILL LIVE ──────────────────────────────────────────────────────────────
 // ⚠⚠ THE OLD PROOF NO LONGER WORKS, AND THAT IS WHY THIS SECTION IS WRITTEN DIFFERENTLY. Blinding used
 //   to show up as a varying amount of work; with a fixed ladder it cannot show up that way at all. What
-//   still distinguishes it is the SCALAR the ladder was handed, so the seam reports that.
+//   still distinguishes it is the SCALAR the ladder was handed, so a logpoint reads that.
 // ★ The structural check is the strong one: whatever was fed in must be `k` plus a MULTIPLE OF THE
 //   ORDER, and must not be `k` itself. That is the blinding identity, asserted directly.
 {
-  const seen = new Set()
-  for (let i = 0; i < 16; i++) { mulBlinded(D, G); seen.add(lastLadderScalar()) }
+  ladderScalars.length = 0
+  for (let i = 0; i < 16; i++) mulBlinded(D, G)
+  const seen = new Set(ladderScalars)
+  ok(ladderScalars.length === 16, `★★ the ladder ran once per call (${ladderScalars.length} times for 16)`)
   ok(seen.size > 12, `★★★ 16 calls fed the ladder ${seen.size} different scalars`)
   ok(![...seen].includes(D), '★★★ …none of which was the key itself')
   ok([...seen].every(s => (s - D) % N === 0n),
@@ -119,12 +154,13 @@ const DIGEST = fromHex('7f'.repeat(32))
      ⇒ `modPow` cannot be counted the way the ladder can - its iteration count comes from the exponent,
        `N - 2`, which is fixed. Only the BASE differs, so the blind has to be shown REACHING that. */
   const spy = n => Uint8Array.of(...Array(n).fill(9))
+  const T = BigInt('0x' + '09'.repeat(32)) % N
+  modPowBases.length = 0
   const got = invNBlinded(D, spy)
-  const blindedBase = lastModPowBase()
-  invN(D)
+  const handed = [...modPowBases]
   ok(got === invN(D), '★ the blinded inverse is correct with a fixed blind')
-  ok(blindedBase !== lastModPowBase() && blindedBase !== D,
-     '★★★ …and REACHES the exponentiation: modPow never sees the secret nonce, only k·t')
+  ok(handed.length === 1 && handed[0] === (D * T) % N,
+     '★★★ …and REACHES the exponentiation: modPow was handed exactly k·t, never the secret nonce')
 }
 
 // ── ★★★ 5 · SIGNING STILL PRODUCES THE SAME BYTES ───────────────────────────────────────────────────
@@ -143,11 +179,11 @@ const DIGEST = fromHex('7f'.repeat(32))
 //   child and computing an ECIES shared secret all feed a SECRET scalar to the same code. The first
 //   attempt covered the nonce and left those three alone, and nothing noticed, because all three give
 //   the identical answer either way.
-// ★ The seam settles it without the test needing to know the secret: if a site still called the plain
-//   multiply, the recorded scalar would never be written and would sit unchanged across calls.
+// ★ The logpoint settles it without the test needing to know the secret. If a site still called the
+//   plain multiply, the ladder would never run, and that call would record nothing.
 const distinctScalars = async (f, n = 12) => {
   const seen = new Set()
-  for (let i = 0; i < n; i++) { await f(); seen.add(lastLadderScalar()) }
+  for (let i = 0; i < n; i++) { ladderScalars.length = 0; await f(); seen.add(ladderScalars.at(-1)) }
   return seen.size
 }
 {
@@ -155,12 +191,19 @@ const distinctScalars = async (f, n = 12) => {
   ok(await distinctScalars(() => sign(D, DIGEST, { lowS: true })) > 8, '★★★ so does sign()')
 
   // ⚠ AND ITS INVERSE, SEPARATELY. `sign` can blind the multiply and still hand the raw nonce to
-  //   `invN`; that mutant survived until this line existed. `modPow` is the last thing sign touches, so
-  //   the base it was left holding says which inverse ran.
-  const bases = new Set()
-  for (let i = 0; i < 12; i++) { sign(D, DIGEST, { lowS: true }); bases.add(lastModPowBase()) }
+  //   `invN`; that mutant survived until this line existed. `modPow` is the last thing sign calls, so
+  //   the last base it was handed says which inverse ran.
+  const bases = new Set(), nonce = rfc6979k(N, D, DIGEST, 0)
+  let sawNonce = false
+  for (let i = 0; i < 12; i++) {
+    modPowBases.length = 0
+    sign(D, DIGEST, { lowS: true })
+    bases.add(modPowBases.at(-1))
+    if (modPowBases.includes(nonce)) sawNonce = true
+  }
   ok(bases.size > 8,
      `★★★ …and sign()'s INVERSE is blinded too — modPow saw ${bases.size} different bases for one nonce`)
+  ok(!sawNonce, '★★★ …and modPow was never handed the nonce itself')
 
   const parent = fromSeed(new Uint8Array(64).fill(7))
   ok(await distinctScalars(() => parent.derive("m/0'")) > 8, '★★ so does BIP-32 child derivation')

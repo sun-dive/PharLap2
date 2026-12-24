@@ -60,19 +60,15 @@ per bit whichever way the bit goes, so its cost stops tracking the scalar.
 
 ⚠ JavaScript's `%` keeps the sign of the dividend, so -1n % 7n is -1n, not 6n.
 
-## LAST_BASE
-
-★ THE SECOND TEST SEAM, and it is needed for a different reason than `addCount`.
-`modPow`'s ITERATION COUNT comes from the exponent, which for an inverse is the fixed `N - 2`. So the
-work cannot be counted to tell a blinded inverse from an unblinded one; the only thing that differs is
-the BASE it is handed. ⇒ `test/blinding.mjs` asserts on that, because an `invNBlinded` that drew its
-randomness and then ignored it survived every other check written against it.
-⚠ The value recorded here is the base actually used, which on the signing path is ALREADY BLINDED. It
-  exists to be compared inside a test and must never be logged, serialised or exposed to a caller.
-
 ## modPow
 
 ⚠ There is no modular `pow` in JavaScript — a**b would be astronomically large before the %.
+
+★ IT KEEPS NOTHING FOR A TEST. Its ITERATION COUNT comes from the exponent, which for an inverse is the
+fixed `N - 2`, so the work cannot be counted to tell a blinded inverse from an unblinded one; only the
+BASE differs. ⇒ `test/blinding.mjs` reads the base through a logpoint on this file (a breakpoint that
+records and never stops), because an `invNBlinded` that drew its randomness and then ignored it
+survived every other check written against it.
 
 ## `export { modPow, mod }`
 
@@ -90,6 +86,7 @@ Fermat — P is prime
 was invisible to every test we had, because the RESULT of a blinded multiply is identical to an
 unblinded one — that is the whole point of blinding. The only observable difference is how much work
 the ladder does. ⇒ One integer increment, alongside a modular inversion, buys a test that can tell.
+⚠ It is the only seam, because a count gives nothing away: the ladder does the same work for every scalar.
 
 ## add
 
@@ -144,13 +141,6 @@ when P1 = ±P2 or an accumulator meets a table entry. test/ecdsa.mjs covers both
 
 ⚠ THE ONE INVERSION. Everything above deferred it to here.
 
-## LAST_SCALAR
-
-★ A SECOND SEAM, for the same reason as `lastModPowBase`. Once the ladder runs a FIXED number of
-steps, counting its work can no longer show that blinding happened — a constant is a constant either
-way. What still differs is the SCALAR it was handed, so the test reads that.
-⚠ Records a blinded value, never the raw secret. Never log it, never return it to a caller.
-
 ## mulLadder
 
 ★★★ MONTGOMERY LADDER, FIXED WIDTH. Every iteration performs exactly one addition and one doubling
@@ -198,6 +188,11 @@ At `R[1 - b] = jAdd(R[0], R[1])`:
   | blinding, `(k + b·n)·P == k·P`        | means the bits walked are not the key's in the first
     place, so even a residual leak in the arithmetic is a leak about `b`, which is thrown away    |
 ⚠ Blinding is ON BY DEFAULT. It was opt-in before, and nothing opted in.
+⚠⚠ NOTHING HERE KEEPS THE BLINDED SCALAR. `k + b·n` gives back `k` with one `mod n`: blinding hides the
+  bit pattern from a clock, not the value from a reader, and every script in the page can import this
+  file. ⇒ Once the ladder runs a FIXED number of steps, counting its work can no longer show that
+  blinding happened, so `test/blinding.mjs` reads the scalar the ladder is handed through a logpoint,
+  and `test/no-residue.mjs` checks that no export hands back a key or a nonce.
 
 At `if (b === 0n) b = 1n`:
 
