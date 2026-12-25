@@ -63,8 +63,8 @@ export const RECORD_NOTE = 0x07
 
 A seller's MUTABLE promo note for a collection (review, bonuses, redemption instructions). Public,
  locked to the author's pubkey, keyed to a collection. Lives OUTSIDE the frozen edition covenant so a
- reseller can overwrite it freely (latest published wins); rides onto a buyer's purchase tx at sale
- time so it reaches their wallet. See PLAN.md Step 2 (D3).
+ reseller can overwrite it freely (latest published wins). Written once, by its writer's own transaction, never into a
+ sale: a buyer's wallet reads it where its writer's note sits (sellerNote.js). See PLAN.md Step 2 (D3).
 
 ## RECORD_PROFILE
 

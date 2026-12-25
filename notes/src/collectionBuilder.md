@@ -117,13 +117,64 @@ All PHAR LAP outputs are PHARLAP_OUTPUT_SATS (1 sat), so the ≤1-sat quarantine
 them (and any other ≤1-sat token/ordinal). A script-aware quarantine (classifyRecord) is a
 Phase 5 hardening once UTXO scripts are available from the provider.
 
-## selectFunding
+## STAND_IN_SATS
 
 ```ts
-export function selectFunding(utxos: Utxo[], target: number): Utxo[]
+export const STAND_IN_SATS = 1e15
 ```
 
-Greedy funding selection (largest first) covering `target` satoshis.
+The value of a stand-in coin, for building a transaction only to measure its fee: more than any spend
+needs, and still a safe integer once added to anything a transaction holds.
+
+## standInKey
+
+```ts
+export const standInKey = (): Signer => Signer.fromPrivateKey(crypto.getRandomValues(new Uint8Array(32)))
+```
+
+A random key for building a transaction only to measure it: a gift link's claim before the link exists,
+or an offline spend on the machine that has no key. A signature's size does not depend on the key, so the
+fee comes out the same. Nothing is ever paid to it.
+
+## firstThatPays
+
+```ts
+export async function firstThatPays(builds: Array<() => Promise<T>>): Promise<T>
+```
+
+The first build that pays. A build that comes up short (`applyFee` throws with `short`) gives way to the
+next; any other error is thrown at once. When every one is short, the error thrown is the one shortest of
+paying, so a caller knows how much more it would take.
+
+★ How a spend with its coins already fixed tries with change, then without: a gift link's claim, an offline
+  signer's spend.
+
+## fundByBuilding
+
+```ts
+export async function fundByBuilding(utxos: Utxo[], build: (funding: FundingInput[], change: boolean) => Promise<T>):
+  Promise<{ selected: Utxo[], funding: FundingInput[], built: T }>
+```
+
+Choose a transaction's coins by building it. The largest coin first; built with a change output, then without
+(`firstThatPays`); a coin added only when the build is short, enough of them to cover what it is short by.
+
+★★ NO GUESSED SIZE AND NO HEADROOM. The fee is the built transaction's own, from `applyFee`; a wallet that
+  can pay is never refused because a guess asked for more, and a link is never funded for a guess.
+
+⚠ Without change, what is left after the fee goes to the miner: at most a change output's own fee and its
+  1 satoshi, since a build with change is tried first and is short only by that.
+
+## fundOutputs
+
+```ts
+export function fundOutputs(utxos: Utxo[], key: Signer, outputs: TxOutput[], feePerKb = DEFAULT_FEE_PER_KB):
+  Promise<{ selected: Utxo[], funding: FundingInput[], built: { tx: Tx, changeVout: number | null } }>
+```
+
+A version-1 transaction paying `outputs`, funded from `key`'s own coins by `fundByBuilding`, its change back to
+`key`. The one build every publish shares: a broadcast, a config backup, a profile, a preview, a feed post,
+gift links.
 
 ## sha256Hex
 
@@ -164,13 +215,15 @@ export async function buildTemplateTx(opts: {
   mockup?: number[]
   outputSats?: number
   feePerKb?: number
+  /** false: no change output, what is left after the fee to the miner (`fundByBuilding` tries it second). */
+  change?: boolean
 }): Promise<TemplateTxResult>
 ```
 
-At `const changeVout = tx.outputs.length`:
+At `const changeVout = opts.change === false ? null : tx.outputs.length`:
 
-⚠ value 0 for now: `applyFee` settles it once the size is known. The output is always PRESENT,
-  never dropped as dust - measured against the deployed behaviour, which keeps it too.
+⚠ value 0 for now: `applyFee` settles it once the size is known, and refuses it below 1 satoshi as short.
+  `change: false` builds without one.
 
 ## GenesisTxResult
 
@@ -197,6 +250,8 @@ export async function buildGenesisTx(opts: {
   stateData?: string
   outputSats?: number
   feePerKb?: number
+  /** false: no change output (`buildTemplateTx`'s). */
+  change?: boolean
 }): Promise<GenesisTxResult>
 ```
 
@@ -327,28 +382,19 @@ At `backCoverMimeType: params.cover != null ? params.backCover?.mimeType : undef
 
 A back cover only makes sense alongside a front cover (the codec keys "has back" off the bytes).
 
-At `const numOutputs = 1 + (file ? 1 : 0) + (storefront ? 1 : 0) + (params.mockupManifest?.length ? 1...`:
+At `const { selected, built: { t1, t2 } } = await fundByBuilding(await getSafeUtxos(provider), async (funding, change) => {`:
 
-Select funding to cover BOTH txs' outputs + fees (applyFee computes exact fees afterwards;
-selection just needs to pick enough UTXOs, and TX1 must leave enough change to fund TX2).
-TX1 carries any embedded file, so its fee scales with file size — keep a healthy margin so a
-large file never eats all the funding and starves the genesis mint.
-
-At `const target = numOutputs * sats + estFee + Math.max(1000, Math.ceil(estFee * 0.1))`:
-
-Margin: 10% of the estimate (absorbs file-encoding overhead on big files) or 1000 sat, whichever larger.
-
-At `const funding = selected.map(u => ({ utxo: u }))`:
+Both transactions are built for each choice of coins, so the coins cover both exactly: TX1 always keeps a
+change output (it funds TX2), and TX2 is tried with change, then without. TX1 carries any embedded file, so its
+fee scales with the file; it is measured, never guessed. A TX2 that comes up short adds a coin to TX1.
 
 ★★ ONE NETWORK CALL PER INPUT SAVED, and it is the shape change that removes them. The parent
   transactions were fetched only so the signer could read the script and the amount back out of
   them; both are now passed explicitly, so nothing needs the parents at all. On a mint funded by
   several UTXOs that is several fewer round trips before anything can be signed.
 
-At `const t1 = await buildTemplateTx({ key, funding, template, file, storefront, mockup: params.mocku...`:
-
-Build BOTH transactions offline first. Only broadcast once both succeed, so a failure (e.g.
-insufficient change for the genesis mint) never leaves an orphaned template tx on-chain.
+Both are built offline first, and broadcast only once both are, so a failure never leaves an orphaned
+template transaction on chain.
 
 At `const t2 = await (params.genesisTx ?? buildGenesisTx)({`:
 

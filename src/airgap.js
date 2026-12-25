@@ -5,6 +5,7 @@ import { hexBytes, hexOf } from './bytes.js'
 import { buildEditionTransferTx, buildEditionBurnTx } from './editionBuilder.js'
 import { buildPaymentTx } from './payment.js'
 import { editionOwnerPubKey } from './covenant.js'
+import { firstThatPays } from './collectionBuilder.js'
 
 export const AIRGAP_VERSION = 1
 
@@ -21,7 +22,6 @@ export function buildAirgapRequest(
       lockHex: hexOf(edition.lockBytes), sourceTxHex: edition.sourceTx.hex(),
     },
     newOwnerPubKeyHex: opts.newOwnerPubKeyHex,
-    note: opts.note,
     funding: opts.funding?.map(f => ({
       txId: f.utxo.txId, outputIndex: f.utxo.outputIndex, satoshis: f.utxo.satoshis, sourceTxHex: f.sourceTx.hex(),
     })),
@@ -65,10 +65,11 @@ export async function signAirgapRequest(req, key) {
         throw new Error('this wallet does not own one of the funding inputs — cannot sign')
       }
     }
-    const r = await buildPaymentTx({
+    const pay = (change) => () => buildPaymentTx({
       key, toAddress: req.payment.toAddress, amountSats: req.payment.amountSats, sendMax: req.payment.sendMax,
-      funding, feePerKb: req.feePerKb,
+      funding, feePerKb: req.feePerKb, change,
     })
+    const r = await firstThatPays([pay(true), pay(false)])
     return { txId: r.txId, rawTx: r.tx.hex() }
   }
 
@@ -88,9 +89,10 @@ export async function signAirgapRequest(req, key) {
   if (req.action === 'transfer') {
     if (req.newOwnerPubKeyHex == null || req.newOwnerPubKeyHex.length === 0) throw new Error('transfer request is missing the recipient pubkey')
     const funding = fundingFromRequest(req)
-    const r = await buildEditionTransferTx({
-      edition, ownerKey: key, newOwnerPubKey: hexBytes(req.newOwnerPubKeyHex), funding, note: req.note, feePerKb: req.feePerKb,
+    const transfer = (change) => () => buildEditionTransferTx({
+      edition, ownerKey: key, newOwnerPubKey: hexBytes(req.newOwnerPubKeyHex), funding, feePerKb: req.feePerKb, change,
     })
+    const r = await firstThatPays([transfer(true), transfer(false)])
     return { txId: r.txId, rawTx: r.tx.hex() }
   }
   throw new Error(`unknown air-gap action: ${String(req.action)}`)

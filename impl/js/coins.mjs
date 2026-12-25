@@ -69,10 +69,10 @@ export function build(sel, outputs, changeScript = null, locktime = 0) {
   return tx
 }
 
-export function applyFee(tx, { inputValues, unlockingSizes = [], changeVout, satPerKb = SAT_PER_KB }) {
+export function applyFee(tx, { inputValues, unlockingSizes = [], changeVout = null, satPerKb = SAT_PER_KB }) {
   if (inputValues.length !== tx.inputs.length)
     throw new Error(`${inputValues.length} input values for ${tx.inputs.length} inputs`)
-  if (tx.outputs[changeVout] === undefined) throw new Error(`no output at changeVout ${changeVout}`)
+  if (changeVout != null && tx.outputs[changeVout] === undefined) throw new Error(`no output at changeVout ${changeVout}`)
 
   let size = 8 + varint(tx.inputs.length).length + varint(tx.outputs.length).length
   tx.inputs.forEach((_, i) => { size += inputSize({ unlockingSize: unlockingSizes[i] ?? P2PKH_INPUT - 41 }) })
@@ -87,9 +87,13 @@ export function applyFee(tx, { inputValues, unlockingSizes = [], changeVout, sat
   let spent = 0
   tx.outputs.forEach((o, i) => { if (i !== changeVout) spent += o.value })
 
-  const change = totalIn - spent - f
-  if (change < 0)
-    throw new Error(`insufficient funds: ${totalIn} in, ${spent} out, ${f} fee - short by ${-change} satoshis`)
-  tx.outputs[changeVout].value = change
-  return { fee: f, change, size }
+  const left = totalIn - spent - f
+  const least = changeVout == null ? 0 : MIN_OUTPUT
+  if (left < least) {
+    const e = new Error(`insufficient funds: ${totalIn} in, ${spent} out, ${f} fee${least > 0 ? `, ${least} change` : ''} - short by ${least - left} satoshis`)
+    e.short = least - left
+    throw e
+  }
+  if (changeVout != null) tx.outputs[changeVout].value = left
+  return { fee: f, change: changeVout == null ? 0 : left, size }
 }

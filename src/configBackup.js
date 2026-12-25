@@ -1,13 +1,10 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
-import { Tx } from '../impl/js/transaction.mjs'
 import { LockingScript } from '../impl/js/script.mjs'
-import { applyFee } from '../impl/js/coins.mjs'
 import { p2pkhAddress } from '../impl/js/address.mjs'
 import { toHex } from '../impl/js/bytes.mjs'
-import { addFunding, signFunding, UNLOCK_P2PKH } from './collectionBuilder.js'
 import { buildConfigScript, parseConfigScript } from './tokenCodec.js'
 import { buildEnvelope, openEnvelope } from './messageCodec.js'
-import { PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding } from './collectionBuilder.js'
+import { PHARLAP_OUTPUT_SATS, getSafeUtxos, fundOutputs } from './collectionBuilder.js'
 
 const MAX_CONFIG_SCAN = 30
 const CONFIG_SCHEMA = 1
@@ -22,25 +19,12 @@ export async function publishConfigBackup(
   const envelope = await buildEnvelope({
     senderPriv: key, recipientPubKeyHex: pubHex, parts: [{ kind: 'text', text: JSON.stringify(blob) }], encrypt: true,
   })
-  const estFee = Math.ceil(((350 + envelope.length) * DEFAULT_FEE_PER_KB) / 1000)
-  const selected = selectFunding(await getSafeUtxos(provider), PHARLAP_OUTPUT_SATS + estFee + 600)
-  const funding = selected.map(u => ({ utxo: u }))
-  const tx = new Tx(1, [], [], 0)
-  addFunding(tx, funding)
-  tx.outputs.push({ value: PHARLAP_OUTPUT_SATS, script: buildConfigScript(pubHex, { envelope }).toBinary() })
-  tx.outputs.push({ value: 0, script: key.lockingScript() })
-  applyFee(tx, {
-    inputValues: funding.map(f => f.utxo.satoshis),
-    unlockingSizes: funding.map(() => UNLOCK_P2PKH),
-    changeVout: 1,
-    satPerKb: DEFAULT_FEE_PER_KB,
-  })
-  signFunding(tx, key, funding)
+  const { selected, built: { tx, changeVout } } = await fundOutputs(await getSafeUtxos(provider), key,
+    [{ value: PHARLAP_OUTPUT_SATS, script: buildConfigScript(pubHex, { envelope }).toBinary() }])
   await provider.broadcast(tx.hex())
   const txId = tx.txid()
-  const changeSats = tx.outputs[1]?.value ?? 0
   provider.registerPendingTx(txId, selected.map(u => ({ txId: u.txId, outputIndex: u.outputIndex })),
-    changeSats > 0 ? { outputIndex: 1, satoshis: changeSats } : undefined)
+    changeVout != null ? { outputIndex: changeVout, satoshis: tx.outputs[changeVout].value } : undefined)
   return txId
 }
 

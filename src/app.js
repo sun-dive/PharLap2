@@ -7,17 +7,17 @@ import * as bip39 from '../impl/js/bip39.mjs'
 import { hexBytes, hexOf, utf8Of, sha256Bytes, hash160Bytes, addressFromPubHex, compressedPubKeyHex } from './bytes.js'
 import { WalletProvider, queuedFetch } from './walletProvider.js'
 import { PharLapStore } from './pharlapStore.js'
-import { createCollection, getSafeUtxos, selectFunding, PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, SPEND_CANCELLED } from './collectionBuilder.js'
+import { createCollection, getSafeUtxos, fundByBuilding, standInKey, PHARLAP_OUTPUT_SATS, SPEND_CANCELLED } from './collectionBuilder.js'
 import { readMockupBundle, mintMockupProduct } from './mockupIngest.js'
 import { ratioOf, RATIOS } from './mockup.js'
-import { createEdition, replicateEdition, transferEdition, burnEdition, scanIncomingEditions, resolveHolderEdition, createGiftVouchers, scanGiftVouchers, deriveVoucherKey, scanVoucherHashes, sweepGiftVouchers, claimGiftEdition, scanCollectionBuyers, scanMySales,  } from './editionBuilder.js'
+import { createEdition, replicateEdition, transferEdition, burnEdition, scanIncomingEditions, resolveHolderEdition, createGiftVouchers, scanGiftVouchers, deriveVoucherKey, scanVoucherHashes, sweepGiftVouchers, claimGiftEdition, scanCollectionBuyers, scanMySales, buildEditionTransferTx, giftClaimSats, publisherKeyOf,  } from './editionBuilder.js'
 import { buildAirgapRequest, buildAirgapPaymentRequest, signAirgapRequest, encodeAirgapRequest, decodeAirgapRequest,  } from './airgap.js'
 import { analyseCosign, cosignTransaction,  } from './cosign.js'
-import { sendPayment, gatherPaymentFunding, buildPaymentTx, assertValidAddress } from './payment.js'
+import { sendPayment, planPayment, assertValidAddress } from './payment.js'
 import { parseEditionScript, editionSupportsBurn } from './covenant.js'
 import { createTransfer, scanIncoming } from './transfer.js'
 import { parseFoenxyzScript, foenxyzCopyKey, FOENXYZ_PHASE } from './foenxyz.js'
-import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf, claimFoenxyzGift, foenxyzGiftSats } from './foenxyzBuilder.js'
+import { scanIncomingFoenxyz, spendFoenxyz, scriptHashOf, claimFoenxyzGift, foenxyzGiftSats, foenxyzHolderOf } from './foenxyzBuilder.js'
 import { walkFoenxyz, tokenOutputsOf, FOENXYZ_GENESIS, FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 import { packAlbum, parseAlbum, isAlbum, ALBUM_MIME, MAX_ALBUM_TRACKS } from './album.js'
 import { packManifest, parseManifest, isManifest, MANIFEST_MIME } from './refManifest.js'
@@ -28,7 +28,7 @@ import { parseId3Pictures, parseId3Lyrics } from './id3.js'
 import { parseLyrics } from './lyrics.js'
 import { resolveCue } from './sceneTimeline.js'
 import { sendMessage, scanIncomingMessages } from './messageBuilder.js'
-import { publishSellerNote, resolveSellerNote, readNoteFromTx, noteHasContent } from './sellerNote.js'
+import { publishSellerNote, resolveSellerNote, readNoteFromTx, noteHasContent, tokenNote } from './sellerNote.js'
 import { publishPreview, resolvePreview, MAX_PREVIEW_BYTES } from './preview.js'
 import { publishBroadcast, resolveBroadcasts } from './broadcast.js'
 import { qrSvg, bsvPaymentUri } from './qr.js'
@@ -1333,12 +1333,6 @@ function renderCombinePicker() {
   updateCombineHint()
 }
 
-async function noteToPropagate(t) {
-  try { const p = await resolveSellerNote(provider, pubKeyHex, t.collectionId); if (p && noteHasContent(p)) return p } catch { }
-  if (t.sellerNote || t.bonusValue) return { text: t.sellerNote ?? '', bonusKind: t.bonusKind, bonusValue: t.bonusValue }
-  return undefined
-}
-
 async function pruneIfEditionSpent(t) {
   if (!t.lockHex) return false
   try {
@@ -1360,20 +1354,18 @@ async function onReplicate(t) {
     ? 'a refundable bond for your copy (reclaim it by burning) + ' : ''
   setStatus('Preparing the replication…')
   try {
-    const note = await noteToPropagate(t)
     const r = await replicateEdition(provider, k, {
       editionTxId: t.txId, editionOutputIndex: t.outputIndex, editionLockHex: t.lockHex, terms: termsFromToken(t),
-      note,
       confirmSpend: total => confirm(
         `Replicate a copy of “${name}”?\n\n` +
         `This spends ${total.toLocaleString()} sats from your wallet (${bondNote}publisher ${t.publisherFeeSats ?? 0} + holder ${t.holderFeeSats ?? 0} fees + network fee).\n\nProceed?`),
     })
     store.markSent(t.txId, t.outputIndex)
+    const shown = t.sellerNote || t.bonusValue ? { text: t.sellerNote ?? '', bonusKind: t.bonusKind, bonusValue: t.bonusValue } : null
     storeEdition({ txId: r.txId, outputIndex: 0, lockHex: t.lockHex },
-      t.collectionId, t.collectionName ?? 'Edition', termsFromToken(t),
-      t.sellerNote || t.bonusValue ? { text: t.sellerNote ?? '', bonusKind: t.bonusKind, bonusValue: t.bonusValue } : null)
+      t.collectionId, t.collectionName ?? 'Edition', termsFromToken(t), shown)
     storeEdition({ txId: r.replicaOutpoint.txId, outputIndex: r.replicaOutpoint.outputIndex, lockHex: r.lockHex },
-      t.collectionId, t.collectionName ?? 'Edition', termsFromToken(t), note)
+      t.collectionId, t.collectionName ?? 'Edition', termsFromToken(t), shown)
     renderTokens()
     setStatus(`✅ Replicated. Tx ${short(r.txId)} — NFT returned to holder, replica minted, fees paid.`, 'ok')
   } catch (e) {
@@ -1395,10 +1387,9 @@ async function onTransferEdition(t) {
   if (!t.lockHex) { setStatus('Missing edition script; cannot transfer.', 'error'); return }
   setStatus('Transferring edition (owner-signed, re-creating covenant)…')
   try {
-    const note = await noteToPropagate(t)
     const r = await transferEdition(provider, k, {
       editionTxId: t.txId, editionOutputIndex: t.outputIndex, editionLockHex: t.lockHex,
-      newOwnerPubKey: hexBytes(recipient), note,
+      newOwnerPubKey: hexBytes(recipient),
     })
     store.markSent(t.txId, t.outputIndex)
     renderTokens()
@@ -1436,10 +1427,9 @@ async function onOnboardPartner(t) {
   }
   setStatus('Onboarding partner (transferring a copy)…')
   try {
-    const note = await noteToPropagate(t)
     const r = await transferEdition(provider, k, {
       editionTxId: t.txId, editionOutputIndex: t.outputIndex, editionLockHex: t.lockHex,
-      newOwnerPubKey: hexBytes(partner), note,
+      newOwnerPubKey: hexBytes(partner),
     })
     store.markSent(t.txId, t.outputIndex)
     renderTokens()
@@ -1549,13 +1539,12 @@ async function onAirgapExport() {
         summary: `Burn edition of “${name}” (${short(t.txId, 6)}:${t.outputIndex}); reclaim ~${bond.toLocaleString()} sats to the signer's wallet.`,
       })
     } else {
-      const note = await noteToPropagate(t)
-      const noteSats = note ? PHARLAP_OUTPUT_SATS : 0
-      const estFee = Math.ceil((1500 * DEFAULT_FEE_PER_KB) / 1000)
-      const selected = selectFunding(await getSafeUtxos(provider), noteSats + estFee + 1000)
+      const owner = standInKey()
+      const { selected } = await fundByBuilding(await getSafeUtxos(provider), (funding, change) =>
+        buildEditionTransferTx({ edition, ownerKey: owner, newOwnerPubKey: hexBytes(recipient), funding, change }))
       const funding = await Promise.all(selected.map(async u => ({ utxo: u, sourceTx: await provider.getSourceTransaction(u.txId) })))
       req = buildAirgapRequest('transfer', edition, {
-        newOwnerPubKeyHex: recipient, note, funding,
+        newOwnerPubKeyHex: recipient, funding,
         summary: `Transfer edition of “${name}” (${short(t.txId, 6)}:${t.outputIndex}) to ${short(recipient, 8)}; ${bond.toLocaleString()}-sat bond rides forward.`,
       })
     }
@@ -1737,9 +1726,7 @@ async function onSendBsvExport() {
   if (form == null) return
   setStatus('Gathering funds for the offline signer…')
   try {
-    const funding = await gatherPaymentFunding(provider, form)
-    if (funding.length === 0) { setStatus('No spendable funds to send.', 'error'); return }
-    const dry = await buildPaymentTx({ key: Signer.fromPrivateKey(crypto.getRandomValues(new Uint8Array(32))), funding, ...form })
+    const { funding, built: dry } = await planPayment(provider, form)
     const req = buildAirgapPaymentRequest({
       ...form, funding: await Promise.all(funding.map(async f => ({ ...f, sourceTx: await provider.getSourceTransaction(f.utxo.txId) }))),
       summary: `Send ${dry.sentSats.toLocaleString()} sats to ${form.toAddress}${form.sendMax ? ' (entire balance, minus fee)' : ''}.`,
@@ -3323,11 +3310,8 @@ async function onFoenxyzSpend(t, spend, opts = {}) {
           'This spends {total} sats from your wallet, the network fee.'
       }
     }
-    if (spend === 'transfer' || spend === 'replicate') {
-      setStatus('Reading the cover note…')
-      const note = toHex(s.holder) === pubKeyHex ? await noteToPropagate({ ...t, collectionId: FOENXYZ_COLLECTION }) : await fxEchoNote(t)
-      if (note != null && noteHasContent(note)) { params.note = note; ask += ' It carries the cover note, in 1 sat more.' }
-    }
+    let shown
+    if (spend === 'replicate') { setStatus('Reading the cover note…'); shown = await fxEchoNote(t) }
     setStatus(`Preparing the ${FX_NOUN[spend]}…`)
     const r = await spendFoenxyz(provider, k, { ...params, confirmSpend: total => confirm(`${ask.replace('{total}', total.toLocaleString())}\n\nProceed?`) })
     store.markSent(t.txId, t.outputIndex)
@@ -3337,7 +3321,7 @@ async function onFoenxyzSpend(t, spend, opts = {}) {
       const now = parseFoenxyzScript(out.script)
       if (now != null && toHex(now.holder) === pubKeyHex) {
         store.add({ txId: r.txId, outputIndex: v, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value,
-          ...(spend === 'replicate' && v === 1 ? fxNoteFields(params.note) : spend === 'burst' ? {} : kept) })
+          ...(spend === 'replicate' && v === 1 ? fxNoteFields(shown) : spend === 'burst' ? {} : kept) })
       }
     }
     if (spend === 'buy') $('tokenModal').style.display = 'none'
@@ -3356,8 +3340,11 @@ function fxNoteFields(note) {
 }
 
 async function fxEchoNote(t) {
-  try { const n = readNoteFromTx(await provider.getSourceTransaction(t.txId), FOENXYZ_COLLECTION); if (n && noteHasContent(n)) return n } catch { }
-  try { const n = await resolveSellerNote(provider, toHex(fxState(t).holder), FOENXYZ_COLLECTION); if (n && noteHasContent(n)) return n } catch { }
+  const s = fxState(t)
+  try {
+    const n = await tokenNote(provider, FOENXYZ_COLLECTION, fxTokenOf(t), { holderOf: foenxyzHolderOf, author: s == null ? null : toHex(s.owner) })
+    if (n && noteHasContent(n)) return n
+  } catch { }
   return undefined
 }
 
@@ -3372,8 +3359,8 @@ const fxTokenOf = (t) => ({ txId: t.txId, outputIndex: t.outputIndex, satoshis: 
 async function onFxGift(t) {
   const k = requireKey(); if (k == null) return
   const s = fxState(t); if (s == null) return
-  const each = foenxyzGiftSats(s, t.tokenSats ?? PHARLAP_OUTPUT_SATS)
   try {
+    const each = await foenxyzGiftSats(fxTokenOf(t))
     if (s.phase === FOENXYZ_PHASE.EGG) {
       const countStr = prompt('Make gift links for this egg.\n\n' +
         `How many? Each link holds ${sats(each)}: enough to claim a copy of this egg and hatch it, with no BSV of their own. ` +
@@ -3475,7 +3462,7 @@ async function onFxClaimGift(t, giftWif) {
       if (at == null) throw new Error(egg ? 'That egg has left its holder\'s wallet.' : 'That gift has been claimed already, or taken back.')
       return { txId: at.txId, outputIndex: at.outputIndex, satoshis: at.tokenSats ?? PHARLAP_OUTPUT_SATS, lockBytes: hexBytes(at.lockHex) }
     }
-    const r = await claimFoenxyzGift(provider, k, { giftWif, token, note, latest })
+    const r = await claimFoenxyzGift(provider, k, { giftWif, token, latest })
     const out = r.tx.outputs[r.tokenVout]
     store.add({ txId: r.txId, outputIndex: r.tokenVout, collectionId: FOENXYZ, stateData: '', kind: FOENXYZ, lockHex: toHex(out.script), tokenSats: out.value, ...fxNoteFields(note) })
     closeTokenModal()
@@ -4272,20 +4259,9 @@ const publisherKeyInFlight = new Map()
 function myPubKeyHash() { return hexOf(hash160Bytes(hexBytes(pubKeyHex))) }
 
 async function recoverPublisherKey(collectionId, publisherHashHex) {
-  try {
-    const tx1 = await provider.getSourceTransaction(collectionId)
-    for (const input of tx1.inputs) {
-      for (const c of Script.fromBinary(input.script).chunks) {
-        const d = c.data
-        if (d != null && (d.length === 33 || d.length === 65) && hexOf(hash160Bytes(d)) === publisherHashHex) {
-          const hex = hexOf(d)
-          store.setPublisherPubKey(collectionId, hex)
-          return hex
-        }
-      }
-    }
-  } catch { }
-  return null
+  const hex = await publisherKeyOf(provider, collectionId, publisherHashHex)
+  if (hex != null) store.setPublisherPubKey(collectionId, hex)
+  return hex
 }
 
 function resolvePublisherKey(t) {
@@ -4930,6 +4906,13 @@ async function loadSellerNote(info, sellerPub) {
       if (tip) current = readNoteFromTx(await provider.getSourceTransaction(tip.txId), info.tx1Ref)
     } catch { }
   }
+  if (current == null && !isMine && info.covenantHex) {
+    try {
+      const ed = parseEditionScript(LockingScript.fromHex(info.covenantHex))
+      const author = ed == null ? null : await publisherKeyOf(provider, info.tx1Ref, ed.terms.publisherPubKeyHash)
+      if (author != null && author.toLowerCase() !== sellerPub.toLowerCase()) current = await resolveSellerNote(provider, author, info.tx1Ref)
+    } catch { }
+  }
   if (current == null && isMine) {
     const held = store.active().find(t => t.collectionId === info.tx1Ref && (t.sellerNote || t.bonusValue))
     if (held) {
@@ -5050,7 +5033,7 @@ async function onGetCopy() {
       if (!giftNote) { try { giftNote = readNoteFromTx(await provider.getSourceTransaction(tip.txId), info.tx1Ref) } catch { } }
       setCvStatus('🎁 Claiming your free copy…')
       const claimed = await claimGiftEdition(provider, k, {
-        giftWif: cvGiftWif, editionTxId: tip.txId, editionOutputIndex: tip.outputIndex, editionLockHex: tip.lockHex, note: giftNote ?? undefined,
+        giftWif: cvGiftWif, editionTxId: tip.txId, editionOutputIndex: tip.outputIndex, editionLockHex: tip.lockHex,
         latest: async () => {
           const at = await resolveHolderEdition(provider, { tx1RefHex: info.tx1Ref, holderPubKeyHex: sellerPub, templateCovenantHex: info.covenantHex })
           if (!at) throw new Error('This seller has no edition available right now.')
@@ -5089,7 +5072,7 @@ async function onGetCopy() {
       return approved
     }
 
-    const needed = price + tip.tokenSats + 1200
+    const needed = await giftClaimSats({ txId: tip.txId, outputIndex: tip.outputIndex, satoshis: tip.tokenSats, lockBytes: hexBytes(tip.lockHex) })
     const have = (await getSafeUtxos(provider)).reduce((s, u) => s + u.satoshis, 0)
     if (have < needed) { showFundPrompt(needed, have); return }
     hideFundPrompt()
@@ -5103,7 +5086,7 @@ async function onGetCopy() {
     let bought = null
     for (let attempt = 0; attempt <= 2; attempt++) {
       try {
-        bought = await replicateEdition(provider, k, { editionTxId: tip.txId, editionOutputIndex: tip.outputIndex, editionLockHex: tip.lockHex, terms: tip.terms, note: echoNote ?? undefined, confirmSpend: confirmBuy })
+        bought = await replicateEdition(provider, k, { editionTxId: tip.txId, editionOutputIndex: tip.outputIndex, editionLockHex: tip.lockHex, terms: tip.terms, confirmSpend: confirmBuy })
         break
       } catch (e) {
         if ((e).message === SPEND_CANCELLED) throw e
@@ -5172,23 +5155,25 @@ async function onGiftCopies(t) {
     }
   } catch { }
   const bond = t.tokenSats ?? EDITION_BOND_SATS
-  const MINER = 700
-  const fundEach = bond + claimCost + MINER + 800
+  let fundEach
+  try {
+    fundEach = await giftClaimSats({ txId: t.txId, outputIndex: t.outputIndex, satoshis: bond, lockBytes: hexBytes(t.lockHex ?? '') })
+  } catch (e) { setStatus(`Gift links could not be priced: ${(e).message}`, 'error'); return }
   const iAmPublisher = t.publisherPubKeyHashHex != null && t.publisherPubKeyHashHex === myPubKeyHash()
-  const netEach = bond + MINER + (iAmPublisher ? 0 : publisherCut)
+  const netEach = fundEach - (claimCost - publisherCut) - (iAmPublisher ? publisherCut : 0)
   const roleLine = iAmPublisher
-    ? `You're the publisher: your price + fees return on each claim, so a claimed gift nets ≈ ${netEach.toLocaleString()} sats (the ${bond.toLocaleString()}-sat bond moves to the recipient, + miner fee).`
-    : `As a reseller: your share returns, but the publisher's ${publisherCut.toLocaleString()}-sat cut and the ${bond.toLocaleString()}-sat bond don't — so a claimed gift nets ≈ ${netEach.toLocaleString()} sats (think of it as marketing spend).`
+    ? `You're the publisher: your price + fees return on each claim, so a claimed gift nets ${netEach.toLocaleString()} sats (the ${bond.toLocaleString()}-sat bond moves to the recipient, + miner fee).`
+    : `As a reseller: your share returns, but the publisher's ${publisherCut.toLocaleString()}-sat cut and the ${bond.toLocaleString()}-sat bond don't — so a claimed gift nets ${netEach.toLocaleString()} sats (think of it as marketing spend).`
   const countStr = prompt(
     `Create free-gift links for “${t.collectionName ?? 'this collection'}”.\n\n` +
-    `How many?  Each voucher is pre-funded with ~${fundEach.toLocaleString()} sats now; unclaimed links are fully recoverable via “♻ Reclaim gifts”.\n\n${roleLine}`, '10')
+    `How many?  Each voucher is pre-funded with ${fundEach.toLocaleString()} sats now; unclaimed links are fully recoverable via “♻ Reclaim gifts”.\n\n${roleLine}`, '10')
   if (countStr == null) return
   const count = Math.max(1, Math.min(500, parseInt(countStr, 10) || 0))
   const total = count * fundEach
   if (!confirm(
     `Fund ${count} gift link(s):\n` +
-    `• ~${total.toLocaleString()} sats locked now (recoverable if unclaimed)\n` +
-    `• net ≈ ${(count * netEach).toLocaleString()} sats once all ${count} are claimed\n\nProceed?`)) return
+    `• ${total.toLocaleString()} sats locked now (recoverable if unclaimed)\n` +
+    `• net ${(count * netEach).toLocaleString()} sats once all ${count} are claimed\n\nProceed?`)) return
   setStatus(`Creating ${count} funded gift link(s)…`)
   try {
     const { nextIndex } = await scanGiftVouchers(provider, k, t.collectionId)

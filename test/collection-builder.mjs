@@ -80,15 +80,33 @@ ok(CB.DEFAULT_FEE_PER_KB === 101,
    '★ 101 sat/KB: the floor is 100 and the extra satoshi is a hair so rounding can never go under')
 ok(CB.PHARLAP_OUTPUT_SATS === 1, '★ a record output is 1 satoshi, never 0 - a 0-value output is refused as dust')
 
-// ── funding selection and the quarantine that protects tokens ───────────────────────────────────────
+// ── funding by building: the fewest coins, largest first, a coin added only when the build is short ─────
+// ⚠ One input and one 25-byte output is 193 bytes, a fee of 20 at 101 sat/KB; with a change output, 227
+//   bytes and 23. Each boundary below is one of those two numbers.
 {
-  const u = n => ({ txId: 'aa'.repeat(31) + '01', outputIndex: 0, satoshis: n, script: '' })
-  ok(CB.selectFunding([u(10), u(500), u(90)], 500).length === 1, 'selection is greedy, largest first')
-  ok(CB.selectFunding([u(10), u(500), u(90)], 550)
-       .reduce((t, x) => t + x.satoshis, 0) >= 550, '…and takes more until the target is covered')
-  let threw = false
-  try { CB.selectFunding([u(10)], 5000) } catch (e) { threw = String(e.message).includes('Insufficient funds') }
-  ok(threw, '⛔ not enough funding throws rather than building an underfunded transaction')
+  let n = 0
+  const u = sats => ({ txId: 'aa'.repeat(31) + (++n).toString(16).padStart(2, '0'), outputIndex: 0, satoshis: sats, script: '' })
+  const pay = value => [{ value, script: key.lockingScript() }]
+  const fund = (coins, value) => CB.fundOutputs(coins, key, pay(value))
+  const big = await fund([u(10), u(500), u(90)], 1)
+  ok(big.selected.length === 1 && big.selected[0].satoshis === 500 && big.built.changeVout === 1,
+     'the largest coin first, and one coin when one pays: 500 for a 1-sat output, the rest its change')
+  const two = await fund([u(300), u(200)], 400)
+  ok(two.selected.length === 2, '…a second coin only when the first cannot pay')
+  const alone = await fund([u(1000), u(1000)], 990)
+  ok(alone.selected.length === 2, '…and short by 10 sats is short: 990 and its fee need more than one coin of 1000')
+  const noChange = await fund([u(1000 + 20)], 1000)
+  ok(noChange.built.tx.outputs.length === 1 && noChange.built.changeVout === null && noChange.selected.length === 1,
+     '★★ a coin of exactly the output and its fee: built with no change output, not refused')
+  const zero = await fund([u(1000 + 23)], 1000)
+  ok(zero.built.tx.outputs.length === 1 && zero.built.changeVout === null,
+     '★★ change that would be 0 sats is no change output, never a 0-sat one the network refuses as dust')
+  const one = await fund([u(1000 + 24)], 1000)
+  ok(one.built.changeVout === 1 && one.built.tx.outputs[1].value === 1, '★ …and change of 1 sat is kept')
+  let threw = null
+  try { await fund([u(10)], 5000) } catch (e) { threw = String(e.message) }
+  ok(threw != null && threw.includes('Insufficient funds') && threw.includes('10 sats'),
+     `⛔ not enough funding throws rather than building an underfunded transaction (${threw})`)
 }
 
 // ── ⛔ THE QUARANTINE: never spend a token output as fee funding ────────────────────────────────────

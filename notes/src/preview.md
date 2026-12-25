@@ -9,7 +9,7 @@ the nft.sale curator (which holds no key), plays it with no decryption. The publ
 DAW and uploads the finished mp3; PHAR LAP does not trim or transcode.
 
   PUBLISH  — the publisher broadcasts a tx with a PREVIEW output (locked to their own pubkey, keyed to the
-             collection) + change. It's a large output, so funding is sized to the clip's fee (unlike a note).
+             collection) + change. It's a large output, and its coins are chosen by building it, so they cover the clip's fee.
   RESOLVE  — given the publisher's pubkey + collection, scan their address history newest-first for the most
              recent matching PREVIEW. The sales page + curator use this to surface the sample.
 
@@ -50,10 +50,10 @@ export async function publishPreview(
 
 Publish (or overwrite) the publisher's preview clip for a collection. Returns the tx id.
 
-At `const estBytes = 300 + clip.bytes.length`:
+At `const { selected, built: { tx, changeVout } } = await fundOutputs(await getSafeUtxos(provider), key, [{`:
 
-The PREVIEW output makes this a large tx, so its fee scales with the payload — size the funding target to it
-(applyFee computes the exact fee afterwards; selection just needs to pick enough UTXOs). Mirrors createCollection.
+The PREVIEW output makes this a large tx, so its fee scales with the payload; the coins are chosen by building it
+(`fundOutputs`), so they cover that fee exactly.
 
 ## resolvePreview
 

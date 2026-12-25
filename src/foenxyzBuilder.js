@@ -8,19 +8,17 @@ import { sha256 } from '../vendor/noble-hashes/sha2.js'
 import { p2pkhScript, serializeOutput } from './covenant.js'
 import { hash160Bytes } from './bytes.js'
 import {
-  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH, getSafeUtxos, selectFunding, spentSats, SPEND_CANCELLED,
-  sendRebuilding,
+  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, addFunding, signFunding, UNLOCK_P2PKH, getSafeUtxos, fundByBuilding, firstThatPays, standInKey,
+  STAND_IN_SATS, spentSats, SPEND_CANCELLED, sendRebuilding,
 } from './collectionBuilder.js'
 import { foenxyzScript, parseFoenxyzScript, withFoenxyzFields, FOENXYZ_PHASE, FOENXYZ_INPUTS } from './foenxyz.js'
-import { buildNoteScript } from './tokenCodec.js'
-import { readNoteFromTx, noteHasContent } from './sellerNote.js'
+import { tokenNote } from './sellerNote.js'
 import { FOENXYZ_COLLECTION } from './foenxyzWalk.js'
 
 const { EGG, PHOENIX } = FOENXYZ_PHASE
 const SCOPE = SIGHASH.ALL_FORKID
 const MAX_SIG_LEN = 73
 const FIT_TRIES = 1000
-const SPEND_BYTES = 4000
 const ZERO32 = new Uint8Array(32)
 const WHAT = {
   newHolder: "the new holder's key", lockTime: 'its lock time', header: "its block's header",
@@ -127,7 +125,6 @@ const SPENDS = {
 }
 
 const changeScript = (opts) => (opts.changeAddress != null ? scriptForAddress(opts.changeAddress) : opts.key.lockingScript())
-const carriesNote = (opts) => opts.note != null && (opts.spend === 'transfer' || opts.spend === 'replicate') && noteHasContent(opts.note)
 
 export async function buildFoenxyzSpendTx(opts) {
   const kind = SPENDS[opts.spend]
@@ -159,18 +156,15 @@ export async function buildFoenxyzSpendTx(opts) {
   const covenantOutputs = kind.outputs(t)
   tx.outputs.push(...covenantOutputs)
   if (opts.spend === 'transfer') tx.outputs.push(payTo(opts.noticeSats ?? PHARLAP_OUTPUT_SATS, t.newHolder))
-  if (carriesNote(opts)) {
-    tx.outputs.push({ value: PHARLAP_OUTPUT_SATS, script: Uint8Array.from(buildNoteScript(toHex(t.newHolder), { collectionRef: FOENXYZ_COLLECTION, ...opts.note }).toBinary()) })
-  }
-  const changeVout = tx.outputs.length
-  tx.outputs.push({ value: 0, script: changeScript(opts) })
+  const changeVout = opts.change === false ? null : tx.outputs.length
+  if (changeVout != null) tx.outputs.push({ value: 0, script: changeScript(opts) })
 
   const unlockOpts = {
     lockBytes, satoshis: bond, covenantOutputs: covenantOutputs.length, signer: kind.signed ? opts.key : null,
     inputs: Object.fromEntries([['spend', FOENXYZ_SPEND[opts.spend]], ...kind.inputs.map((n) => [n, t[n]])]),
   }
   const sizedUnlock = unlockFoenxyzSpend(tx, { ...unlockOpts, forSizing: true }).length
-  applyFee(tx, {
+  const { fee } = applyFee(tx, {
     inputValues: [bond, ...opts.funding.map((f) => f.utxo.satoshis)],
     unlockingSizes: [sizedUnlock, ...opts.funding.map(() => UNLOCK_P2PKH)],
     changeVout,
@@ -184,18 +178,18 @@ export async function buildFoenxyzSpendTx(opts) {
   tx.inputs[0].script = finalUnlock
   signFunding(tx, opts.key, opts.funding, 1)
 
-  const changeSats = tx.outputs[changeVout]?.value ?? 0
+  const changeSats = changeVout == null ? 0 : tx.outputs[changeVout].value
   return {
     tx, txId: tx.txid(),
     tokenVouts: covenantOutputs.flatMap((o, i) => (parseFoenxyzScript(o.script) != null ? [i] : [])),
     changeVout: changeSats > 0 ? changeVout : null,
+    fee,
   }
 }
 
-async function sendFromWallet(provider, params, pays, build, spent = []) {
+async function sendFromWallet(provider, params, build, spent = []) {
   const feePerKb = params.feePerKb ?? DEFAULT_FEE_PER_KB
-  const selected = selectFunding(await getSafeUtxos(provider), pays + Math.ceil((SPEND_BYTES * feePerKb) / 1000) + 1000)
-  const r = await build(selected.map((utxo) => ({ utxo })), feePerKb)
+  const { selected, built: r } = await fundByBuilding(await getSafeUtxos(provider), (funding, change) => build(funding, feePerKb, change))
   const change = r.changeVout != null ? r.tx.outputs[r.changeVout].value : 0
   if (params.confirmSpend != null && !(await params.confirmSpend(spentSats(selected, change)))) throw new Error(SPEND_CANCELLED)
   await provider.broadcast(r.tx.hex())
@@ -205,20 +199,30 @@ async function sendFromWallet(provider, params, pays, build, spent = []) {
 }
 
 export async function spendFoenxyz(provider, key, params) {
-  const s = parseFoenxyzScript(Uint8Array.from(params.token.lockBytes))
-  if (s == null) throw new Error('foenxyz: not a token this wallet reads')
-  const pays = params.spend === 'replicate' ? params.token.satoshis + (s.fee ?? 0) + (s.reward ?? 0)
-    : params.spend === 'buy' ? (s.price ?? 0)
-    : params.spend === 'transfer' ? params.noticeSats ?? PHARLAP_OUTPUT_SATS
-    : params.spend === 'burst' ? Math.max(0, s.generation + 1 - params.token.satoshis) : 0
-  return sendFromWallet(provider, params, pays + (carriesNote(params) ? PHARLAP_OUTPUT_SATS : 0), (funding, feePerKb) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb }),
+  return sendFromWallet(provider, params, (funding, feePerKb, change) => buildFoenxyzSpendTx({ ...params, key, funding, feePerKb, change }),
     [{ txId: params.token.txId, outputIndex: params.token.outputIndex }])
 }
 
-const spendFee = (feePerKb) => Math.ceil((SPEND_BYTES * feePerKb) / 1000)
+const paidBeyond = (r, first) => r.tx.outputs.reduce((s, o, i) => (i >= first && i !== r.changeVout ? s + o.value : s), 0)
+const standInCoin = (token) => [{ utxo: { txId: token.txId, outputIndex: 0, satoshis: STAND_IN_SATS, script: '' } }]
 
-export function foenxyzGiftSats(s, bond, feePerKb = DEFAULT_FEE_PER_KB) {
-  return s.phase === EGG ? s.fee + s.reward + bond + PHARLAP_OUTPUT_SATS + 2 * spendFee(feePerKb) : PHARLAP_OUTPUT_SATS + spendFee(feePerKb)
+async function hatchSats(egg, feePerKb) {
+  const s = parseFoenxyzScript(Uint8Array.from(egg.lockBytes))
+  const hatch = await buildFoenxyzSpendTx({
+    spend: 'hatch', token: egg, key: standInKey(), header: new Uint8Array(80), lockTime: s.laid, funding: standInCoin(egg), feePerKb, change: false,
+  })
+  return hatch.fee
+}
+
+export async function foenxyzGiftSats(token, opts = {}) {
+  const s = parseFoenxyzScript(Uint8Array.from(token.lockBytes))
+  if (s == null) throw new Error('foenxyz: not a token this wallet reads')
+  const friend = standInKey()
+  const claim = await buildFoenxyzSpendTx({
+    spend: s.phase === EGG ? 'replicate' : 'transfer', token, key: standInKey(), funding: standInCoin(token),
+    newHolderPubKey: friend.publicKey(), changeAddress: friend.address(), feePerKb: opts.feePerKb, change: s.phase === EGG,
+  })
+  return paidBeyond(claim, 1) + claim.fee + (s.phase === EGG ? await hatchSats(token, opts.feePerKb) : 0)
 }
 
 export async function claimFoenxyzGift(provider, recipientKey, params) {
@@ -230,10 +234,11 @@ export async function claimFoenxyzGift(provider, recipientKey, params) {
     const s = parseFoenxyzScript(Uint8Array.from(token.lockBytes))
     if (s == null) throw new Error('foenxyz: not a token this wallet reads')
     const spend = s.phase === EGG ? 'replicate' : 'transfer'
-    const built = await buildFoenxyzSpendTx({
+    const claim = (change) => () => buildFoenxyzSpendTx({
       spend, token, key: giftKey, funding: coins.map((utxo) => ({ utxo })), newHolderPubKey: recipientKey.publicKey(),
-      changeAddress: recipientKey.address(), note: params.note, feePerKb: params.feePerKb,
+      changeAddress: recipientKey.address(), feePerKb: params.feePerKb, change,
     })
+    const built = await firstThatPays([claim(true), claim(false)])
     return { ...built, token, coins, spend }
   }, params.latest != null)
   provider.registerPendingTx(r.txId, [{ txId: token.txId, outputIndex: token.outputIndex }, ...coins.map((u) => ({ txId: u.txId, outputIndex: u.outputIndex }))],
@@ -247,8 +252,8 @@ export async function buildFoenxyzMintTx(opts) {
   const tx = new Tx(2, [], [], 0)
   addFunding(tx, opts.funding)
   tx.outputs.push({ value: satoshis, script: foenxyzScript(opts.state) })
-  const changeVout = tx.outputs.length
-  tx.outputs.push({ value: 0, script: changeScript(opts) })
+  const changeVout = opts.change === false ? null : tx.outputs.length
+  if (changeVout != null) tx.outputs.push({ value: 0, script: changeScript(opts) })
   applyFee(tx, {
     inputValues: opts.funding.map((f) => f.utxo.satoshis),
     unlockingSizes: opts.funding.map(() => UNLOCK_P2PKH),
@@ -257,16 +262,21 @@ export async function buildFoenxyzMintTx(opts) {
   })
   signFunding(tx, opts.key, opts.funding)
 
-  const changeSats = tx.outputs[changeVout]?.value ?? 0
+  const changeSats = changeVout == null ? 0 : tx.outputs[changeVout].value
   return { tx, txId: tx.txid(), tokenVouts: [0], changeVout: changeSats > 0 ? changeVout : null }
 }
 
 export async function buildFoenxyzGenesisTx(opts) {
-  const r = await buildFoenxyzMintTx({ key: opts.key, funding: opts.funding, state: opts.state, satoshis: opts.outputSats, feePerKb: opts.feePerKb })
+  const r = await buildFoenxyzMintTx({ key: opts.key, funding: opts.funding, state: opts.state, satoshis: opts.outputSats, feePerKb: opts.feePerKb, change: opts.change })
   return { tx: r.tx, tx2Id: r.txId, tokenVouts: r.tokenVouts, changeVout: r.changeVout, changeSats: r.changeVout == null ? 0 : r.tx.outputs[r.changeVout].value }
 }
 
 export const scriptHashOf = (lockBytes) => toHex(reversed(sha256(Uint8Array.from(lockBytes))))
+
+export const foenxyzHolderOf = (script) => {
+  const s = script == null ? null : parseFoenxyzScript(Uint8Array.from(script))
+  return s == null ? null : toHex(s.holder)
+}
 
 export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds = []) {
   const mine = pubKeyHex.toLowerCase()
@@ -290,6 +300,7 @@ export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds
 
   const found = []
   const seen = new Set()
+  const notes = new Map()
   const hashOf = new Map([...scripts].map((lockHex) => [lockHex, scriptHashOf(fromHex(lockHex))]))
   let bulk = null
   if (typeof provider.getUnspentByScriptHashes === 'function') {
@@ -304,7 +315,11 @@ export async function scanIncomingFoenxyz(provider, pubKeyHex, cache, extraTxIds
       if (seen.has(key) || spentByRead.has(key)) continue
       seen.add(key)
       let note = null
-      try { note = readNoteFromTx(await provider.getSourceTransaction(u.txId), FOENXYZ_COLLECTION) } catch { }
+      const s = parseFoenxyzScript(fromHex(lockHex))
+      try {
+        note = await tokenNote(provider, FOENXYZ_COLLECTION, { txId: u.txId, outputIndex: u.outputIndex, lockBytes: fromHex(lockHex) },
+          { holderOf: foenxyzHolderOf, author: s == null ? null : toHex(s.owner), cache: notes })
+      } catch { }
       found.push({ txId: u.txId, outputIndex: u.outputIndex, lockHex, satoshis: u.satoshis ?? PHARLAP_OUTPUT_SATS,
         ...(note ? { sellerNote: note } : {}), ...(u.height ? { height: u.height } : {}) })
     }

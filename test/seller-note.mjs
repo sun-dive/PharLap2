@@ -16,21 +16,23 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Signer } from '../impl/js/signer.mjs'
+import { Signer, txidToWire, wireToTxid } from '../impl/js/signer.mjs'
 import { Tx } from '../impl/js/transaction.mjs'
 import { Script } from '../impl/js/script.mjs'
-import { toHex } from '../impl/js/bytes.mjs'
+import { toHex, reversed } from '../impl/js/bytes.mjs'
+import { sha256 } from '@noble/hashes/sha2.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 let pass = 0, fail = 0
 const ok = (c, w) => { c ? pass++ : (fail++, console.log(`  ✗ ${w}`)) }
 
 const tmp = mkdtempSync(join(tmpdir(), 'sn-'))
-for (const m of ['sellerNote', 'bytes']) {
+for (const m of ['sellerNote', 'bytes', 'tokenCodec']) {
   await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
 }
 const SN = await import(pathToFileURL(join(tmp, 'sellerNote.mjs')).href)
 const BY = await import(pathToFileURL(join(tmp, 'bytes.mjs')).href)
+const TC = await import(pathToFileURL(join(tmp, 'tokenCodec.mjs')).href)
 
 const seller = Signer.fromSeed(new Uint8Array(64).fill(51))
 const COLLECTION = 'ee'.repeat(31) + '07'
@@ -67,8 +69,16 @@ function net(owner, { unconfirmed = new Set() } = {}) {
       if (h === undefined) throw new Error('not found')
       return Tx.parse(h)
     },
+    async getUnspentByScriptHash(hash) {
+      const txs = sent.map(h => Tx.parse(h))
+      const spent = new Set(txs.flatMap(tx => tx.inputs.map(i => `${wireToTxid(i.txid)}:${i.vout}`)))
+      return txs.flatMap(tx => tx.outputs.map((o, i) => ({ o, i, id: tx.txid() })))
+        .filter(x => hashOf(x.o.script) === hash && !spent.has(`${x.id}:${x.i}`))
+        .map(x => ({ txId: x.id, outputIndex: x.i, satoshis: x.o.value, script: '', height: this.heights.get(x.id) }))
+    },
   }
 }
+const hashOf = (script) => toHex(reversed(sha256(Uint8Array.from(script))))
 
 const NOTE = { text: 'Signed first pressing. Includes the lyric sheet.', heading: 'First pressing', tags: ['vinyl', 'signed'] }
 
@@ -79,9 +89,12 @@ const NOTE = { text: 'Signed first pressing. Includes the lyric sheet.', heading
   ok(typeof txId === 'string' && txId.length === 64, `a note is published (${txId.slice(0, 14)}…)`)
 
   const tx = Tx.parse(p.sent[0])
-  ok(tx.outputs.length === 2, 'the note and the change')
+  const at = SN.noteKeyOf(toHex(seller.publicKey()), COLLECTION)
+  ok(tx.outputs.length === 3, 'the note, its 1 sat and the change')
   ok(tx.outputs[0].value === 1, '★ the note output is 1 satoshi')
-  ok(toHex(tx.outputs[1].script) === toHex(seller.lockingScript()), 'change returns to the seller')
+  ok(tx.outputs[1].value === 1 && toHex(tx.outputs[1].script) === toHex(at.script),
+     "★★ the note's 1 sat, at the address anyone works out from the seller's key and the collection")
+  ok(toHex(tx.outputs[2].script) === toHex(seller.lockingScript()), 'change returns to the seller')
 
   let verified = 0
   tx.inputs.forEach((inp, i) => {
@@ -189,6 +202,79 @@ const NOTE = { text: 'Signed first pressing. Includes the lyric sheet.', heading
   ok(await SN.resolveSellerNote(p, c, COLLECTION) !== null, 'a compressed key finds the note')
   ok(await SN.resolveSellerNote(p, u, COLLECTION) === null,
      '⚠⚠ …and an UNCOMPRESSED one finds the right address but matches no record — deployed behaviour, pinned')
+}
+
+// ── ★★★ only a change writes: the note's 1 sat moves with each change ───────────────────────────────
+{
+  const p = net(seller.address())
+  await SN.publishSellerNote(p, seller, COLLECTION, { text: 'first' })
+  await SN.publishSellerNote(p, seller, COLLECTION, { text: 'second' })
+  const [one, two] = p.sent.map(h => Tx.parse(h))
+  const at = SN.noteKeyOf(toHex(seller.publicKey()), COLLECTION)
+  ok(two.inputs.some(i => wireToTxid(i.txid) === one.txid() && i.vout === 1),
+     "★★★ the second note spends the first's 1 sat: it moves, and only a change moves it")
+  const held = await p.getUnspentByScriptHash(hashOf(at.script))
+  ok(held.length === 1 && held[0].txId === two.txid(), `★★ …so its address holds one 1 sat, the newest note's (${held.length})`)
+  ok(toHex(SN.noteSignerOf(seller, COLLECTION).publicKey()) === at.pubKeyHex, "★★ only the seller signs for it: their own key, tweaked for the collection")
+  ok(toHex(SN.noteKeyOf(toHex(seller.publicKey(false)), COLLECTION).script) === toHex(at.script), '★ …and either form of their public key gives the same address')
+}
+
+// ── ★★★ one lookup, however many transactions follow the note ────────────────────────────────────────
+{
+  const p = net(seller.address())
+  await SN.publishSellerNote(p, seller, COLLECTION, NOTE)
+  for (let i = 0; i < 40; i++) await SN.publishSellerNote(p, seller, (i + 16).toString(16).repeat(32), { text: `another collection ${i}` })
+  ok((await SN.resolveSellerNote(p, toHex(seller.publicKey()), COLLECTION))?.text === NOTE.text,
+     '★★★ a note with 40 of the seller\'s transactions after it is found at its 1 sat, in one lookup')
+  const { getUnspentByScriptHash, ...historyOnly } = p
+  ok(await SN.resolveSellerNote(historyOnly, toHex(seller.publicKey()), COLLECTION) === null,
+     "⚠ …which the seller's 30 newest transactions alone would have missed")
+}
+
+// ── ⛔ a 1 sat anyone can send: a note at the seller's address is theirs only if they signed it ───────
+{
+  const p = net(seller.address())
+  await SN.publishSellerNote(p, seller, COLLECTION, NOTE)
+  const forger = Signer.fromSeed(new Uint8Array(64).fill(53))
+  const at = SN.noteKeyOf(toHex(seller.publicKey()), COLLECTION)
+  const fake = new Tx(1, [{ txid: txidToWire('ab'.repeat(32)), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [
+    { value: 1, script: TC.buildNoteScript(toHex(seller.publicKey()), { collectionRef: COLLECTION, text: 'FORGED' }).toBinary() },
+    { value: 1, script: at.script },
+  ], 0)
+  fake.inputs[0].script = forger.unlockP2PKH(fake, 0, forger.lockingScript(), 1000)
+  p.sent.push(fake.hex())
+  p.heights.set(fake.txid(), 999999)
+  const got = await SN.resolveSellerNote(p, toHex(seller.publicKey()), COLLECTION)
+  ok(got?.text === NOTE.text, `⛔★★ a newer note someone else sent there, naming the seller, is passed over: signed by neither their key nor its tweak (${got?.text})`)
+}
+
+// ── ★★★ a token's note: its holder's own, else the one it came from, else its author's ──────────────
+// ⚠ A stand-in token: one output whose script names its holder, so the line is all this test is about.
+{
+  const [A, R, B] = [54, 55, 56].map(n => Signer.fromSeed(new Uint8Array(64).fill(n)))
+  const tokenScript = (k) => Uint8Array.from([0x51, 0x75, 0x21, ...k.publicKey(), 0xac])
+  const holders = new Map([A, R, B].map(k => [toHex(tokenScript(k)), toHex(k.publicKey())]))
+  const holderOf = (script) => (script == null ? null : holders.get(toHex(script)) ?? null)
+  const p = net(A.address())
+  const step = (prev, outputs) => {
+    const tx = new Tx(2, [{ txid: txidToWire(prev), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], outputs, 0)
+    p.sent.push(tx.hex())
+    return tx
+  }
+  const mint = step('cd'.repeat(32), [{ value: 1, script: tokenScript(A) }])
+  const toR = step(mint.txid(), [{ value: 1, script: tokenScript(R) }])
+  const copy = step(toR.txid(), [{ value: 1, script: tokenScript(R) }, { value: 1, script: tokenScript(B) }])
+  const noteOf = (tx) => SN.tokenNote(p, COLLECTION, { txId: tx.txid(), outputIndex: 1, lockBytes: tokenScript(B) }, { holderOf, author: toHex(A.publicKey()) })
+  ok(await noteOf(copy) === null, 'no one has written a note: none')
+  await SN.publishSellerNote(p, A, COLLECTION, { text: "the author's" })
+  ok((await noteOf(copy))?.text === "the author's", "★★ a copy two holders from its author shows the author's note")
+  const older = step(toR.txid(), [{ value: 1, script: tokenScript(R) }, { value: 1, script: tokenScript(B) },
+    { value: 1, script: TC.buildNoteScript(toHex(B.publicKey()), { collectionRef: COLLECTION, text: 'copied in by an older wallet' }).toBinary() }])
+  ok((await noteOf(older))?.text === 'copied in by an older wallet', "★ a note an older wallet copied into the sale is still read, before the author's")
+  await SN.publishSellerNote(p, R, COLLECTION, { text: "the reseller's" })
+  ok((await noteOf(copy))?.text === "the reseller's", "★★★ the reseller's note overrides the author's on the copy they sold")
+  await SN.publishSellerNote(p, B, COLLECTION, { text: "the holder's own" })
+  ok((await noteOf(copy))?.text === "the holder's own", "★★ …and the holder's own note comes first")
 }
 
 rmSync(tmp, { recursive: true, force: true })

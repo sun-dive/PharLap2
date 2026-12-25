@@ -58,6 +58,8 @@ export async function buildTransferTx(opts: {
   publisherPubKeyHex?: string
   outputSats?: number
   feePerKb?: number
+  /** false: no change output, what is left after the fee to the miner. */
+  change?: boolean
 }): Promise<TransferTxResult>
 ```
 
@@ -101,9 +103,7 @@ export async function createTransfer(
 ): Promise<TransferTxResult>
 ```
 
-At `const feeHeadroom = Math.ceil((500 * (opts.feePerKb ?? DEFAULT_FEE_PER_KB)) / 1000) + 200`:
-
-Small fee headroom: a transfer is ~500 bytes; the 1-sat token input also contributes.
+Its coins are chosen by building the transfer (`fundByBuilding`), with change and then without.
 
 ## findOwnedTokenOutputs
 

@@ -8,7 +8,7 @@ import { addressFromPubHex } from './bytes.js'
 import { buildMessageScript, parseMessageScript } from './tokenCodec.js'
 import { buildEnvelope, openEnvelope } from './messageCodec.js'
 import {
-  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding, addFunding, signFunding, UNLOCK_P2PKH,
+  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, fundByBuilding, addFunding, signFunding, UNLOCK_P2PKH,
 } from './collectionBuilder.js'
 
 const ZERO_REF = '00'.repeat(32)
@@ -32,8 +32,8 @@ export async function buildMessageTx(opts) {
     tx.outputs.push({ value: 1, script: scriptForAddress(recipientAddress) })
   }
 
-  const changeVout = tx.outputs.length
-  tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
+  const changeVout = opts.change === false ? null : tx.outputs.length
+  if (changeVout != null) tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
   applyFee(tx, {
     inputValues: opts.funding.map(f => f.utxo.satoshis),
     unlockingSizes: opts.funding.map(() => UNLOCK_P2PKH),
@@ -42,12 +42,8 @@ export async function buildMessageTx(opts) {
   })
   signFunding(tx, opts.key, opts.funding)
 
-  const changeSats = tx.outputs[changeVout]?.value ?? 0
+  const changeSats = changeVout == null ? 0 : tx.outputs[changeVout].value
   return { tx, txId: tx.txid(), messageVout, notifyVout, changeVout: changeSats > 0 ? changeVout : null, changeSats }
-}
-
-async function toFundingInputs(_provider, utxos) {
-  return utxos.map(u => ({ utxo: u }))
 }
 
 export async function sendMessage(provider, key, params) {
@@ -56,14 +52,9 @@ export async function sendMessage(provider, key, params) {
     senderPriv: key, recipientPubKeyHex: params.toPubKeyHex, parts: params.parts, encrypt: params.encrypt,
     senderAlias: params.senderAlias, sentAt: params.sentAt ?? Date.now(),
   })
-  const estFee = Math.ceil(((350 + envelope.length) * feePerKb) / 1000)
-  const target = 2 * PHARLAP_OUTPUT_SATS + estFee + 500
-  const selected = selectFunding(await getSafeUtxos(provider), target)
-  const funding = await toFundingInputs(provider, selected)
-
-  const r = await buildMessageTx({
-    key, funding, recipientPubKeyHex: params.toPubKeyHex, ref: params.ref, envelope, feePerKb,
-  })
+  const { selected, built: r } = await fundByBuilding(await getSafeUtxos(provider), (funding, change) => buildMessageTx({
+    key, funding, recipientPubKeyHex: params.toPubKeyHex, ref: params.ref, envelope, feePerKb, change,
+  }))
   await provider.broadcast(r.tx.hex())
   provider.registerPendingTx(r.txId, selected.map(u => ({ txId: u.txId, outputIndex: u.outputIndex })),
     r.changeVout != null ? { outputIndex: r.changeVout, satoshis: r.changeSats } : undefined)

@@ -1,7 +1,5 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
-import { Tx } from '../impl/js/transaction.mjs'
 import { LockingScript } from '../impl/js/script.mjs'
-import { applyFee } from '../impl/js/coins.mjs'
 import { toHex } from '../impl/js/bytes.mjs'
 import { wireToTxid } from '../impl/js/signer.mjs'
 import { hexBytes, hexOf, utf8Bytes, sha256Bytes, hash160Bytes } from './bytes.js'
@@ -12,7 +10,7 @@ import { parseFoenxyzScript, FOENXYZ_PHASE } from './foenxyz.js'
 import { tokenOutputsOf } from './foenxyzWalk.js'
 import { wocScriptHash } from './editionBuilder.js'
 import {
-  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding, addFunding, signFunding, UNLOCK_P2PKH,
+  PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, fundOutputs,
 } from './collectionBuilder.js'
 
 const MAX_WALK_HOPS = 600
@@ -136,26 +134,15 @@ export async function postToNodeFeed(
     senderPriv: key, recipientPubKeyHex: pubHex, parts: [{ kind: 'text', text: trimmed }], encrypt: false,
     senderAlias: params.senderAlias, sentAt: Date.now(),
   })
-  const selected = selectFunding(await getSafeUtxos(provider), PHARLAP_OUTPUT_SATS + 1 + downs.length + 700)
-  const funding = selected.map(u => ({ utxo: u }))
-  const tx = new Tx(1, [], [], 0)
-  addFunding(tx, funding)
-  tx.outputs.push({ value: PHARLAP_OUTPUT_SATS, script: buildMessageScript(pubHex, { ref: params.ref, envelope }).toBinary() })
-  tx.outputs.push({ value: 1, script: Uint8Array.from(p2pkhScript(params.feedHash160)) })
-  for (const h of downs) tx.outputs.push({ value: 1, script: Uint8Array.from(p2pkhScript(h)) })
-  tx.outputs.push({ value: 0, script: key.lockingScript() })
-  const changeVout = tx.outputs.length - 1
-  applyFee(tx, {
-    inputValues: funding.map(f => f.utxo.satoshis),
-    unlockingSizes: funding.map(() => UNLOCK_P2PKH),
-    changeVout,
-    satPerKb: params.feePerKb ?? DEFAULT_FEE_PER_KB,
-  })
-  signFunding(tx, key, funding)
+  const { selected, built: { tx, changeVout } } = await fundOutputs(await getSafeUtxos(provider), key, [
+    { value: PHARLAP_OUTPUT_SATS, script: buildMessageScript(pubHex, { ref: params.ref, envelope }).toBinary() },
+    { value: 1, script: Uint8Array.from(p2pkhScript(params.feedHash160)) },
+    ...downs.map(h => ({ value: 1, script: Uint8Array.from(p2pkhScript(h)) })),
+  ], params.feePerKb ?? DEFAULT_FEE_PER_KB)
   await provider.broadcast(tx.hex())
   const txId = tx.txid()
   provider.registerPendingTx(txId, selected.map(u => ({ txId: u.txId, outputIndex: u.outputIndex })),
-    (tx.outputs[changeVout]?.value ?? 0) > 0 ? { outputIndex: changeVout, satoshis: tx.outputs[changeVout].value ?? 0 } : undefined)
+    changeVout != null ? { outputIndex: changeVout, satoshis: tx.outputs[changeVout].value } : undefined)
   return txId
 }
 

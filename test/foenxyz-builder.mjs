@@ -57,7 +57,7 @@ try { execFileSync('php', ['-v'], { stdio: 'pipe' }) } catch { skip('php is not 
 const judge = (cases) => JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
 
 const tmp = mkdtempSync(join(tmpdir(), 'fxb-'))
-for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress', 'foenxyzWalk', 'discussion', 'editionBuilder']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
+for (const m of ['foenxyzBuilder', 'foenxyz', 'collectionBuilder', 'tokenCodec', 'compress', 'foenxyzWalk', 'discussion', 'editionBuilder', 'sellerNote']) await link({ entryPoints: [join(HERE, '..', 'src', `${m}.js`)], outfile: join(tmp, `${m}.mjs`) })
 const B = await import(pathToFileURL(join(tmp, 'foenxyzBuilder.mjs')).href)
 const F = await import(pathToFileURL(join(tmp, 'foenxyz.mjs')).href)
 const CB = await import(pathToFileURL(join(tmp, 'collectionBuilder.mjs')).href)
@@ -66,6 +66,7 @@ const Z = await import(pathToFileURL(join(tmp, 'compress.mjs')).href)
 const W = await import(pathToFileURL(join(tmp, 'foenxyzWalk.mjs')).href)
 const DS = await import(pathToFileURL(join(tmp, 'discussion.mjs')).href)
 const EB = await import(pathToFileURL(join(tmp, 'editionBuilder.mjs')).href)
+const SN = await import(pathToFileURL(join(tmp, 'sellerNote.mjs')).href)
 const tryIt = async (f) => { try { return await f() } catch (e) { return e } }
 
 // ── 1 · THE UNLOCK AND THE FRAME, AS THE COMPILER WRITES THEM ────────────────────────────────────────────────────────
@@ -515,42 +516,42 @@ const built = cases.filter((c) => c.r)
   ok(own != null && plain.sent[1] === own.tx.hex(), "★ without one, the standard mint's second transaction is buildGenesisTx's, byte for byte")
 }
 
-// ── 9 · A COVER NOTE CARRIED, AS A BRC-226 COLLECTION'S IS (every egg's collection the genesis collection) ──────────
+// ── 9 · A COVER NOTE IS WRITTEN ONCE, WHERE ITS WRITER'S 1 SAT SITS: NO SPEND CARRIES ONE ───────────────────────────
 {
   const NOTE = { text: 'A copy of the very first egg.', heading: 'The genesis egg', tags: ['foenxyz', 'genesis'], bonusKind: 'code', bonusValue: 'EGG1' }
   const noteOf = (o) => TC.parseNoteScript(LockingScript.fromBinary(o.script))
-  const given = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER), note: NOTE })
-  const n1 = noteOf(given.tx.outputs[2])
-  ok(given.tx.outputs.length === 4 && given.tx.outputs[1].value === 1 && given.tx.outputs[2].value === 1 && n1 != null &&
-     n1.authorPubKeyHex === toHex(pub(BUYER)) && n1.fields.collectionRef === W.FOENXYZ_COLLECTION && n1.fields.text === NOTE.text &&
-     n1.fields.heading === NOTE.heading && n1.fields.tags.join() === NOTE.tags.join() && n1.fields.bonusKind === 'code' && n1.fields.bonusValue === 'EGG1',
-     '★★ a transfer carries the note after its 1-sat notice: the genesis collection named, the new holder its author, every field kept')
-  const copied = await build('replicate', egg, BUYER, { note: NOTE })
-  const n2 = noteOf(copied.tx.outputs[4])
-  ok(copied.tx.outputs.length === 6 && n2 != null && n2.authorPubKeyHex === toHex(pub(BUYER)) && n2.fields.collectionRef === W.FOENXYZ_COLLECTION &&
-     n2.fields.text === NOTE.text, "★★ a replica carries it after the covenant's four outputs, its new holder its author")
+  const eggTx = new Tx(2, [{ txid: new Uint8Array(32).fill(9), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [{ value: 1, script: F.foenxyzScript(egg) }], 0)
+  const at = { txId: eggTx.txid(), outputIndex: 0, satoshis: 1, lockBytes: eggTx.outputs[0].script }
+  coins = 0
+  const given = await build('transfer', null, HOLDER, { token: at, newHolderPubKey: pub(BUYER) })
+  coins = 0
+  const handed = await build('transfer', null, HOLDER, { token: at, newHolderPubKey: pub(BUYER), note: NOTE })
+  ok(given.tx.outputs.length === 3 && handed.tx.hex() === given.tx.hex() && given.tx.outputs.every((o) => noteOf(o) == null),
+     '★★★ a transfer writes no note, even handed one: byte for byte the transfer without it, its notice and its change')
+  const copied = await build('replicate', null, BUYER, { token: at, note: NOTE })
+  ok(copied.tx.outputs.length === 5 && copied.tx.outputs.every((o) => noteOf(o) == null), "★★★ …nor does a replica: the covenant's four outputs and its change")
   const v = judge([given, copied].flatMap((r) => [
     { tx: r.tx.hex(), input: 0, lock: toHex(r.token.lockBytes), amount: r.token.satoshis, unlock: toHex(r.tx.inputs[0].script) },
     ...r.tx.inputs.slice(1).map((inp, i) => ({ tx: r.tx.hex(), input: 1 + i, lock: toHex(r.key.lockingScript()), amount: r.funding[i].utxo.satoshis, unlock: toHex(inp.script) })),
   ]))
-  ok(v.length === 4 && v.every((x) => x.ok), `★★★ both judged whole by jetmora's SV interpreter, the note the spender's own output: ${v.filter((x) => x.ok).length} of ${v.length} inputs`)
-  coins = 0
-  const plain = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER) })
-  coins = 0
-  const blank = await build('transfer', egg, HOLDER, { newHolderPubKey: pub(BUYER), note: { text: '  ' } })
-  ok(plain.tx.outputs.length === 3 && blank.tx.hex() === plain.tx.hex(), 'no note, or an empty one: no output for it, the transfer byte for byte as without')
-  const hatched = await build('hatch', toHatch, HOLDER, { header: HEADER, lockTime: L, note: NOTE })
-  ok(hatched.tx.outputs.every((o) => noteOf(o) == null), 'a note rides only a transfer or a replica')
+  ok(v.length === 4 && v.every((x) => x.ok), `★★★ both judged whole by jetmora's SV interpreter: ${v.filter((x) => x.ok).length} of ${v.length} inputs`)
+  const sent = new Map([[eggTx.txid(), eggTx], [given.tx.txid(), given.tx]])
+  const spentNow = () => new Set([...sent.values()].flatMap((tx) => tx.inputs.map((i) => `${wireToTxid(i.txid)}:${i.vout}`)))
   const net = {
+    getUtxos: async () => [{ txId: toHex(sha("the giver's coin for a note")), outputIndex: 0, satoshis: 50000, script: '' }],
+    broadcast: async (hex) => { const tx = Tx.parse(hex); sent.set(tx.txid(), tx); return tx.txid() },
+    registerPendingTx: () => {},
     getFullAddressHistory: async () => [{ txId: given.tx.txid(), blockHeight: 0 }],
-    getUtxos: async () => [],
-    getSourceTransaction: async (id) => { if (id === given.tx.txid()) return given.tx; throw new Error('no such transaction') },
-    getUnspentByScriptHash: async (hash) => given.tx.outputs.map((o, i) => ({ o, i })).filter((x) => B.scriptHashOf(x.o.script) === hash)
-      .map((x) => ({ txId: given.tx.txid(), outputIndex: x.i, satoshis: x.o.value, script: '', height: 0 })),
+    getSourceTransaction: async (id) => { const tx = sent.get(id); if (tx == null) throw new Error('no such transaction'); return tx },
+    getUnspentByScriptHash: async (hash) => [...sent.values()].flatMap((tx) => tx.outputs.map((o, i) => ({ o, i, id: tx.txid() })))
+      .filter((x) => B.scriptHashOf(x.o.script) === hash && !spentNow().has(`${x.id}:${x.i}`))
+      .map((x) => ({ txId: x.id, outputIndex: x.i, satoshis: x.o.value, script: '', height: 0 })),
   }
+  await SN.publishSellerNote(net, HOLDER, W.FOENXYZ_COLLECTION, NOTE)
   const found = await B.scanIncomingFoenxyz(net, toHex(pub(BUYER)))
   ok(found.length === 1 && found[0].outputIndex === 0 && found[0].sellerNote?.text === NOTE.text && found[0].sellerNote.heading === NOTE.heading &&
-     found[0].sellerNote.bonusValue === 'EGG1', 'Check Incoming finds the egg with the note given with it')
+     found[0].sellerNote.bonusValue === 'EGG1' && found[0].sellerNote.writer === toHex(pub(HOLDER)),
+     "★★★ Check Incoming finds the egg, and its giver's note where the giver's 1 sat sits")
 }
 
 // ── 10 · GIFT LINKS: AN EGG'S AND A BIRD'S, CLAIMED WITH NOTHING BUT THE LINK'S OWN SATS ──────────────────────────────
@@ -563,7 +564,7 @@ const built = cases.filter((c) => c.r)
   const coinCase = (r, lockHex, amount, i = 1) => ({ tx: r.tx.hex(), input: i, lock: lockHex, amount, unlock: toHex(r.tx.inputs[i].script) })
 
   const eggToken = tokenOf(egg)
-  const eggSats = B.foenxyzGiftSats(egg, eggToken.satoshis)
+  const eggSats = await B.foenxyzGiftSats(eggToken)
   const linkId = toHex(sha("an egg's gift link"))
   const claim = await B.buildFoenxyzSpendTx({ spend: 'replicate', token: eggToken, key: GIFT, funding: [linkCoin(linkId, 0, eggSats)], newHolderPubKey: pub(FRIEND), changeAddress: FRIEND.address() })
   const copy = F.parseFoenxyzScript(claim.tx.outputs[1].script)
@@ -572,22 +573,39 @@ const built = cases.filter((c) => c.r)
      change != null && toHex(change.script) === p2pkh(FRIEND),
      "★★ an egg's link claimed: a copy the friend's, the owner's fee and the holder's reward paid, the rest the friend's")
   const theirs = { txId: claim.txId, outputIndex: 1, satoshis: claim.tx.outputs[1].value, lockBytes: claim.tx.outputs[1].script }
-  const hatchIt = await tryIt(() => B.buildFoenxyzSpendTx({ spend: 'hatch', token: theirs, key: FRIEND, funding: [linkCoin(claim.txId, claim.changeVout, change.value)], header: HEADER, lockTime: L }))
-  const forFees = eggSats - egg.fee - egg.reward - eggToken.satoshis - 1
+  const hatchFrom = (change) => tryIt(() => B.buildFoenxyzSpendTx({ spend: 'hatch', token: theirs, key: FRIEND, funding: [linkCoin(claim.txId, claim.changeVout, claim.tx.outputs[claim.changeVout].value)], header: HEADER, lockTime: L, change }))
+  const hatchIt = await hatchFrom(false), kept = await hatchFrom(true)
+  const forFees = eggSats - egg.fee - egg.reward - eggToken.satoshis
   const fees = hatchIt instanceof Error ? null : paid(claim, [eggToken.satoshis, eggSats]) + paid(hatchIt, [theirs.satoshis, change.value])
-  ok(!(hatchIt instanceof Error) && F.parseFoenxyzScript(hatchIt.tx.outputs[0].script)?.phase === 2 && fees <= forFees,
-     `★★★ "enough sats to claim the egg and hatch it": the friend hatches it from the claim's change; the two network fees ${fees} sats ` +
-     `(${claim.tx.hex().length / 2} and ${hatchIt.tx?.hex().length / 2} bytes) of the ${forFees} the link holds for them`)
+  ok(!(hatchIt instanceof Error) && F.parseFoenxyzScript(hatchIt.tx.outputs[0].script)?.phase === 2 && hatchIt.tx.outputs.length === 1 &&
+     fees === forFees && fees === claim.fee + hatchIt.fee,
+     `★★★ "enough sats to claim the egg and hatch it", and no more: the friend hatches it from the claim's change with nothing left; the two network fees ` +
+     `${fees} sats (${claim.tx.hex().length / 2} and ${hatchIt.tx?.hex().length / 2} bytes) are all the link holds beyond the claim's outputs`)
+  ok(kept instanceof Error && kept.short > 0, `…and the hatch keeps no change output: its own fee and 1 sat are not in the link (${kept.short} short)`)
+  const hatchSent = []
+  const friendsWallet = {
+    getUtxos: async () => [{ txId: claim.txId, outputIndex: claim.changeVout, satoshis: change.value, script: p2pkh(FRIEND) }],
+    broadcast: async (hex) => { hatchSent.push(hex); return 'ok' }, registerPendingTx: () => {},
+  }
+  const viaApp = await tryIt(() => B.spendFoenxyz(friendsWallet, FRIEND, { spend: 'hatch', token: theirs, header: HEADER, lockTime: L, confirmSpend: async () => true }))
+  ok(!(viaApp instanceof Error) && hatchSent.length === 1 && hatchSent[0] === hatchIt.tx.hex(),
+     "★★★ the wallet's own Hatch, holding nothing but the claim's change, sends that same hatch: no headroom asked beyond its fee")
+  const asked = []
+  const handedNet = { getUnspentByScriptHash: async (h) => (h === B.scriptHashOf(GIFT.lockingScript()) ? [{ txId: linkId, outputIndex: 0, satoshis: eggSats, script: '' }] : []),
+    broadcast: async (hex) => { asked.push(hex); return 'ok' }, registerPendingTx: () => {} }
+  await B.claimFoenxyzGift(handedNet, FRIEND, { giftWif: GIFT.toWif(), token: eggToken, note: { text: 'from the farm, with love' } })
+  ok(asked.length === 1 && asked[0] === claim.tx.hex(), '★★ a claim writes no note, even handed one: the same claim, byte for byte')
 
-  const birdSats = B.foenxyzGiftSats(bird, 1)
+  const birdSats = await B.foenxyzGiftSats(tokenOf(bird))
   const given = await build('transfer', bird, HOLDER, { newHolderPubKey: pub(GIFT), noticeSats: birdSats })
   ok(toHex(F.parseFoenxyzScript(given.tx.outputs[0].script).holder) === toHex(pub(GIFT)) && given.tx.outputs[1].value === birdSats &&
      toHex(given.tx.outputs[1].script) === p2pkh(GIFT), "★★ a bird's link: the bird moved to the link's key, its notice carrying the claim's sats")
   const atLink = { txId: given.txId, outputIndex: 0, satoshis: given.tx.outputs[0].value, lockBytes: given.tx.outputs[0].script }
-  const claimTo = (key) => B.buildFoenxyzSpendTx({ spend: 'transfer', token: atLink, key: GIFT, funding: [linkCoin(given.txId, 1, birdSats)], newHolderPubKey: pub(key), changeAddress: key.address() })
+  const claimTo = (key) => B.buildFoenxyzSpendTx({ spend: 'transfer', token: atLink, key: GIFT, funding: [linkCoin(given.txId, 1, birdSats)], newHolderPubKey: pub(key), changeAddress: key.address(), change: false })
   const claimBird = await claimTo(FRIEND), takeBack = await claimTo(HOLDER)
-  ok(toHex(F.parseFoenxyzScript(claimBird.tx.outputs[0].script).holder) === toHex(pub(FRIEND)) && toHex(claimBird.tx.outputs[claimBird.changeVout].script) === p2pkh(FRIEND) &&
-     paid(claimBird, [1, birdSats]) <= birdSats - 1, `★★ its claim: the bird the friend's, paid from the notice alone (${paid(claimBird, [1, birdSats])} sats of fee)`)
+  ok(toHex(F.parseFoenxyzScript(claimBird.tx.outputs[0].script).holder) === toHex(pub(FRIEND)) && claimBird.changeVout === null && claimBird.tx.outputs.length === 2 &&
+     paid(claimBird, [1, birdSats]) === birdSats - 1 && paid(claimBird, [1, birdSats]) === claimBird.fee,
+     `★★ its claim: the bird the friend's, paid from the notice alone and all of it: ${paid(claimBird, [1, birdSats])} sats of fee and the friend's 1-sat notice`)
   ok(toHex(F.parseFoenxyzScript(takeBack.tx.outputs[0].script).holder) === toHex(pub(HOLDER)), 'taken back while unclaimed: the same claim, to its giver')
 
   const v = judge([

@@ -84,6 +84,22 @@ ok(Math.max(...keys.map(k => sel.inputs.filter(x => toHex(x.script) === k).lengt
   let bad = false
   try { c.applyFee(mkTx(), { inputValues: [1, 2], changeVout: 1 }) } catch { bad = true }
   ok(bad, '⛔ a mismatched count of input values is refused')
+
+  // ⛔ a change output holds at least 1 satoshi: one of 0 is dust the network refuses before any script runs
+  let zero = null
+  try { c.applyFee(mkTx(), { inputValues: [1 + 23], changeVout: 1, satPerKb: 101 }) } catch (e) { zero = e }
+  ok(zero?.short === 1, `⛔ change that would be 0 sats is refused, 1 satoshi short (${zero?.short})`)
+  ok(c.applyFee(mkTx(), { inputValues: [1 + 23 + 1], changeVout: 1, satPerKb: 101 }).change === 1, '★ …and change of 1 sat is kept')
+
+  // ★ no change output: whatever the inputs leave beyond the fee is the fee
+  const oneOut = () => { const t = mkTx(); t.outputs.pop(); return t }
+  const none = c.applyFee(oneOut(), { inputValues: [1 + 20], changeVout: null, satPerKb: 101 })
+  ok(none.size === 192 && none.fee === 20 && none.change === 0, `★ with no change output: ${none.size} B, fee ${none.fee}, nothing returned`)
+  const t2 = oneOut(), more = c.applyFee(t2, { inputValues: [1 + 23], changeVout: null, satPerKb: 101 })
+  ok(more.fee === 20 && t2.outputs.length === 1 && t2.outputs[0].value === 1, '…its outputs untouched, the 3 sats over the fee left to the miner')
+  let under = null
+  try { c.applyFee(oneOut(), { inputValues: [1 + 19], changeVout: null, satPerKb: 101 }) } catch (e) { under = e }
+  ok(under?.short === 1, `⛔ …and short when the inputs do not cover the fee (${under?.short})`)
 }
 
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [UTXO selection · invariants]`)

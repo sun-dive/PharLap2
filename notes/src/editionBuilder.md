@@ -76,6 +76,8 @@ export async function buildEditionGenesisTx(opts: {
   ownerPubKey?: number[]
   mintCount?: number
   feePerKb?: number
+  /** false: no change output, what is left after the fee to the miner. */
+  change?: boolean
 }): Promise<EditionGenesisResult>
 ```
 
@@ -264,11 +266,14 @@ export async function buildReplicateTx(opts: {
   ownerPubKey?: number[]
   /** Where change goes. Default: the buyerKey's address. A gift claim sends it to the recipient. */
   changeAddress?: string
-  /** Seller's note (promo + optional bonus) to echo onto the sale — hands-off propagation. */
-  note?: SellerNote
   feePerKb?: number
+  /** false: no change output, what is left after the fee to the miner. */
+  change?: boolean
 }): Promise<ReplicateResult>
 ```
+
+★★ A replica carries no note ([sellerNote.md](sellerNote.md)): the buyer's copy shows its seller's note, else its
+  author's, each read where that writer's note sits. `fee` in the result is what the built size costs at the rate.
 
 At `const bond = opts.edition.satoshis`:
 
@@ -299,12 +304,6 @@ At `tx.outputs.push({ value: opts.terms.holderFeeSats, script: Uint8Array.from(p
 
 [3] holder fee
 
-At `if (opts.note && tx1RefHex != null && noteHasContent(opts.note)) {`:
-
-[4] optional seller-note echo, locked to the buyer. ⚠ A SPENDER-SUPPLIED TRAILING OUTPUT the covenant
-appends verbatim — it is outside the enforced region, so carrying it changes no covenant rule. Not
-bonded: it is a carrier, not a token.
-
 At `const unlockOpts = { buyerPubKey: buyerPub, lockBytes, sourceSatoshis: bond }`:
 
 ⚠⚠ TWO PASSES, AND THE FIRST ONE IS NOT A GUESS. The covenant unlock carries this transaction's own
@@ -334,12 +333,14 @@ export async function buildEditionTransferTx(opts: {
   newOwnerPubKey: number[]
   /** Owner funding inputs (P2PKH) for the miner fee, signed with ownerKey. */
   funding: FundingInput[]
-  /** Seller-note (promo + optional bonus) to carry to the new owner — hands-off propagation. */
-  note?: SellerNote
   tokenSats?: number
   feePerKb?: number
+  /** false: no change output (`buildReplicateTx`'s). */
+  change?: boolean
 }): Promise<TransferResult>
 ```
+
+A transfer carries no note.
 
 At `const bond = opts.edition.satoshis`:
 
@@ -454,19 +455,14 @@ At `backCoverMimeType: params.cover != null ? params.backCover?.mimeType : undef
 
 A back cover only makes sense alongside a front cover (the codec keys "has back" off the bytes).
 
-At `const editionBytes = 800`:
+At `const { selected, built: { t1, t2 } } = await fundByBuilding(await getSafeUtxos(provider), async (funding, change) => {`:
 
-Fund both txs. TX1 carries any embedded file + cover, so its fee scales with their size; keep a healthy margin.
+Both transactions built for each choice of coins (`fundByBuilding`), so the coins cover both exactly: TX1 keeps a
+change output (it funds TX2), TX2 is tried with change, then without. ★ Nothing TX1 carries is estimated any more,
+its file, covers and mockup included: the build measures it. (An estimate that left out the back cover once selected
+one coin for a 200 KB cover and the build asked 25,684 sat.)
 
-At `const tx1Bytes = 500 + templateLock.toBinary().length`:
-
-⚠ Every byte TX1 carries must be in this estimate, or the coins selected fall short of the fee the build
-then computes. The back cover and the mockup manifest ride in TX1's storefront and mockup outputs and
-were missing here; a 200 KB back cover selected one coin and the build asked for 25,684 sat.
-
-At `const t1 = await buildTemplateTx({ key, funding, template, file, storefront, mockup: params.mocku...`:
-
-Build both offline, broadcast only if both succeed (no orphaned template).
+Both built offline, broadcast only if both are (no orphaned template).
 
 At `await provider.broadcast(t1.tx.hex(), { awaitSeen: true })`:
 
@@ -482,8 +478,6 @@ export async function replicateEdition(provider: WalletProvider, buyerKey: Signe
   editionOutputIndex: number
   editionLockHex: string
   terms: EditionTerms
-  /** Seller's note (promo + optional bonus) to echo onto the buyer's copy (hands-off propagation). */
-  note?: SellerNote
   feePerKb?: number
   /** Spend gate: called with the EXACT total sats to spend, after build and before broadcast. False aborts. */
   confirmSpend?: (totalSats: number) => boolean | Promise<boolean>
@@ -496,10 +490,10 @@ At `const bond = sourceTx.outputs[params.editionOutputIndex]?.value ?? PHARLAP_O
 
 the edition's enforced bond
 
-At `const noteSats = params.note ? PHARLAP_OUTPUT_SATS : 0`:
+At `const { selected, built: rep } = await fundByBuilding(await getSafeUtxos(provider), (funding, change) =>`:
 
-Buyer funds: the replica's bond (out1), both fees, the optional note carrier, miner fee, margin. The
-holder's returned token (out0) rides forward from the spent edition input.
+The buyer's coins, chosen by building the replica: they cover its bond (out1), both fees and its own fee, nothing
+more. The holder's returned token (out0) rides forward from the spent edition input.
 
 ## deriveVoucherKey
 
@@ -537,7 +531,19 @@ export async function createGiftVouchers(provider: WalletProvider, publisherKey:
 
 Publisher: mint `count` funded voucher outputs in ONE tx, each holding `fundEachSats`, using DETERMINISTIC
 keys derived at `startIndex..startIndex+count-1` (so they're recoverable from the publisher's key). Returns
-the funding txid + the voucher WIFs (the app turns each into a `&g=` claim link).
+the funding txid + the voucher WIFs (the app turns each into a `&g=` claim link). Its coins are chosen by building
+it (`fundOutputs`).
+
+## giftClaimSats
+
+```ts
+export async function giftClaimSats(edition: EditionUtxo, opts?: { feePerKb?: number }): Promise<number>
+```
+
+What one gift link for a copy holds, exactly, measured by building its claim with stand-in keys: the copy's bond, the
+publisher's and holder's fees, and the claim's own fee with no change output. ★★ No margin, his words: *"We should
+reduce it to only what is really needed."* Measured on an edition with a 1,000-sat bond and fees of 500 and 1,500 at
+101 sat/KB: 3,287 sats, where 2.22 held 4,500 (its guessed 700-sat fee and 800 more).
 
 ## GiftVoucherScan
 
@@ -639,22 +645,20 @@ export async function claimGiftEdition(provider: WalletProvider, ownerKey: Signe
   editionOutputIndex: number
   editionLockHex: string
   editionSourceTx?: Tx
-  note?: SellerNote
   feePerKb?: number
   latest?: () => Promise<{ txId: string; outputIndex: number; lockHex: string }>
 }): Promise<{ txId: string; replicaOutpoint: { txId: string; outputIndex: number }; lockHex: string }>
 ```
 
 Recipient: claim a gift edition with a funded voucher key. The voucher signs the funding (pays the fee +
-price), but the replica is owned by `ownerKey` (the recipient's own wallet) and change tops them up.
-Works for a brand-new OR existing wallet. Throws if the voucher has already been spent (single-use).
+price), but the replica is owned by `ownerKey` (the recipient's own wallet). Built with change, then without
+(`firstThatPays`): a link `giftClaimSats` funded holds the claim exactly, so there is no change; an older link's surplus
+goes to the recipient as change. No claim carries a note. Works for a brand-new OR existing wallet. Throws if the
+voucher has already been spent (single-use).
 
 With `latest`, the holder's edition is read just before the claim is built, and a claim that another got in ahead
 of is built again on the edition's new output (`sendRebuilding`), the voucher's coins read again each time.
 
-At `let rep`:
-
-⚠ THIS USED TO BRANCH ON THE COVENANT VERSION. There is one version, so there is one path.
 
 ## transferEdition
 
@@ -664,18 +668,13 @@ export async function transferEdition(provider: WalletProvider, ownerKey: Signer
   editionOutputIndex: number
   editionLockHex: string
   newOwnerPubKey: number[]
-  /** Seller-note (promo + optional bonus) to carry to the new owner (hands-off propagation). */
-  note?: SellerNote
   tokenSats?: number
   feePerKb?: number
 }): Promise<{ txId: string; tokenOutpoint: { txId: string; outputIndex: number }; lockHex: string }>
 ```
 
-Transfer (owner-signed) an on-chain edition to a new owner, re-creating the covenant.
-
-At `const noteSats = params.note ? PHARLAP_OUTPUT_SATS : 0`:
-
-The bond rides forward from the spent input onto out0, so funding only covers the note carrier + fee + margin.
+Transfer (owner-signed) an on-chain edition to a new owner, re-creating the covenant. The bond rides forward from the
+spent input onto out0, so its coins, chosen by building it, cover the 1-sat breadcrumb and its fee.
 
 ## buildEditionBurnTx
 
@@ -716,6 +715,24 @@ export async function burnEdition(provider: WalletProvider, ownerKey: Signer, pa
 
 Burn (destroy) an edition you own and reclaim its bonded sats. Owner-signed; works only on burn-capable
  (bonded) editions — use `editionSupportsBurn` to check before offering it.
+
+## editionHolderOf
+
+```ts
+export const editionHolderOf = (script) => string | null
+```
+
+The owner of an edition from its script, lower-case hex, or null for a script that is not one: what `tokenNote` reads
+along a copy's line.
+
+## publisherKeyOf
+
+```ts
+export async function publisherKeyOf(provider: WalletProvider, tx1RefHex: string, publisherPubKeyHash: number[] | string): Promise<string | null>
+```
+
+A collection's publisher's public key: the 33- or 65-byte push in TX1's funding inputs whose hash is the covenant's
+publisher hash, the publisher having paid for TX1. Null when TX1 cannot be read or names no such key.
 
 ## wocScriptHash
 
@@ -769,7 +786,8 @@ export interface IncomingEdition {
   lockHex: string
   tx1RefHex: string
   terms: EditionTerms
-  /** Seller-note (promo + optional bonus) that rode in on the carrying tx (on-chain echo), if any. */
+  /** The note the copy shows (`tokenNote`): its holder's, else its seller's, else its author's; or a copy an older
+   *  wallet wrote into its sale. */
   sellerNote?: SellerNote
   /** Block height of the acquiring tx (0/undefined = unconfirmed) — for ordering recovered holdings. */
   height?: number
@@ -798,7 +816,9 @@ Find the edition covenant outputs CURRENTLY held by `pubKeyHex` (unspent). Two p
      UNSPENT outputs by script hash — so editions already sold/transferred away are excluded.
 This makes the result a true snapshot of live holdings, which is what both "check incoming" and
 recover-from-WIF need (the local store is a rebuildable cache; the chain is the source of truth).
-Terms come from the covenant script itself, and any seller-note that rode in is read from each tx.
+Terms come from the covenant script itself. Each copy's note is read where its writers' notes sit (`tokenNote`): its
+holder's own, else the seller it came from, else its author's, the publisher found from TX1 (`publisherKeyOf`, once a
+collection); lookups shared across the scan.
 
 At `const cand = new Map(extraTxIds.map(id => [id, 0]))`:
 

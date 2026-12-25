@@ -54,13 +54,10 @@ At `const envelope = await buildEnvelope({`:
 
 ECIES to SELF (encrypt:true, recipient = own pubkey) → only this key decrypts. Compressed inside buildEnvelope.
 
-At `const funding = selected.map(u => ({ utxo: u }))`:
+At `const { selected, built: { tx, changeVout } } = await fundOutputs(await getSafeUtxos(provider), key,`:
 
-★ No parent transactions fetched: the script and amount are stated when signing.
-
-At `tx.outputs.push({ value: PHARLAP_OUTPUT_SATS, script: buildConfigScript(pubHex, { envelope }).toB...`:
-
-[0] the config record, self-locked and encrypted   [1] change
+[0] the config record, self-locked and encrypted, then the change when there is one; the coins chosen by building it
+(`fundOutputs`). ★ No parent transactions fetched: the script and amount are stated when signing.
 
 ## resolveConfigBackup
 

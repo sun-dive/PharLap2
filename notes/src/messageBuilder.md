@@ -40,13 +40,9 @@ export async function buildMessageTx(opts: {
   notify?: boolean
   outputSats?: number
   feePerKb?: number
+  /** false: no change output, what is left after the fee to the miner. */
+  change?: boolean
 }): Promise<MessageTxResult>
-```
-
-## toFundingInputs
-
-```ts
-async function toFundingInputs(_provider: WalletProvider, utxos: Utxo[]): Promise<FundingInput[]>
 ```
 
 ## sendMessage
@@ -65,7 +61,8 @@ export async function sendMessage(provider: WalletProvider, key: Signer, params:
 }): Promise<{ txId: string; messageOutpoint: { txId: string; outputIndex: number } }>
 ```
 
-Send a message on-chain to a recipient pubkey. Encrypted (authenticated ECIES) by default.
+Send a message on-chain to a recipient pubkey. Encrypted (authenticated ECIES) by default. Its coins are chosen by
+building it (`fundByBuilding`), with change and then without.
 
 ## IncomingMessage
 

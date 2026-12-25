@@ -93,13 +93,11 @@ const rejects = async (fn, m) => { try { await fn(); return false } catch (e) { 
   // ⛔ sweeping less than the fee: refused, rather than paying out a negative or zero amount
   const tiny = [{ utxo: { txId: 'ab'.repeat(31) + '01', outputIndex: 0, satoshis: 5, script: '' } }]
   ok(await rejects(() => P.buildPaymentTx({ key, toAddress: byName('sendMax sweep').toAddress, amountSats: 0, sendMax: true, funding: tiny }),
-     'insufficient funds'), '⛔ sweeping less than the fee is refused')
+     'too small to cover'), '⛔ sweeping less than the fee is refused')
 }
 {
-  // ⚠⚠ MUTATION TESTING FOUND BOTH OF THESE, and both are EXACT boundaries. My "too small to sweep"
-  //   case used 5 satoshis, which `applyFee` rejects for insufficient funds before the delivered-amount
-  //   check is ever reached - so removing that check survived. The case that reaches it is funding equal
-  //   to the fee EXACTLY: the arithmetic succeeds and delivers zero.
+  // ⚠⚠ Both are EXACT boundaries. Funding equal to the fee EXACTLY would deliver zero: `applyFee` refuses
+  //   an absorbing output under 1 satoshi, and the sweep says why.
   const sweepFee = 20   // 192 bytes at 101 sat/KB, for a one-input single-output sweep
   const exact = [{ utxo: { txId: 'cd'.repeat(31) + '01', outputIndex: 0, satoshis: sweepFee, script: '' } }]
   ok(await rejects(() => P.buildPaymentTx({ key, toAddress: byName('sendMax sweep').toAddress, amountSats: 0, sendMax: true, funding: exact }),
@@ -110,16 +108,19 @@ const rejects = async (fn, m) => { try { await fn(); return false } catch (e) { 
   ok(r.sentSats === 1, '★ …and one satoshi more delivers exactly 1, so the boundary is where it says')
 }
 {
-  // ⚠ the other boundary: change that lands on EXACTLY zero must be reported as no change, or the
-  //   caller registers a pending UTXO worth nothing and then tries to spend it.
+  // ⚠ the other boundary: funding of EXACTLY amount + fee would leave a change output of 0 satoshis, which
+  //   the network refuses as dust. With change it is refused, 1 satoshi short; without, the payment has one
+  //   output, reports no change, and what a change output would have cost goes to the fee.
   const v = byName('payment with change')
   const fee1 = 23      // 226 bytes at 101 sat/KB, one input, two outputs
   const amount = 1000
   const funding = [{ utxo: { txId: 'ef'.repeat(31) + '02', outputIndex: 0, satoshis: amount + fee1, script: '' } }]
-  const r = await P.buildPaymentTx({ key, toAddress: v.toAddress, amountSats: amount, funding })
-  ok(r.changeSats === 0, `funding of exactly amount + fee leaves no change (${r.changeSats})`)
-  ok(r.changeVout === null,
-     '⛔★ …and changeVout is NULL, so nothing registers a pending UTXO worth zero satoshis')
+  let short = null
+  try { await P.buildPaymentTx({ key, toAddress: v.toAddress, amountSats: amount, funding }) } catch (e) { short = e.short }
+  ok(short === 1, `⛔★ funding of exactly amount + fee: a change output of 0 sats is refused, 1 satoshi short (${short})`)
+  const r = await P.buildPaymentTx({ key, toAddress: v.toAddress, amountSats: amount, funding, change: false })
+  ok(r.tx.outputs.length === 1 && r.changeSats === 0 && r.changeVout === null,
+     '★ …built without one, the payment has a single output and reports no change, so nothing registers a pending UTXO')
 }
 {
   // ★ and the boundary that still works: a sweep of 200 sats delivers 180

@@ -605,7 +605,7 @@ their exact script is deterministically derivable (covenant.buildHolderEditionSc
 by script hash. This is how the sales page resolves a holder's current spendable edition.
 
 Uses the MEMPOOL-AWARE `/unspent/all` (confirmed + unconfirmed, flags mempool-spent) so a just-acquired
-edition — and the note/bonus that rode in on its tx — resolves immediately, before confirmation; falls
+edition resolves immediately, before confirmation, as does a just-written note's 1 satoshi at its note address; falls
 back to the confirmed-only `/unspent` if `/all` isn't available. `scriptHash` is SHA-256(scriptBytes)
 byte-reversed (Electrum/WoC convention).
 

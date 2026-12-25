@@ -1300,19 +1300,6 @@ function renderCombinePicker(): void
 
 Populate the combine picker from the collections this wallet holds (deduped) — your singles to bundle.
 
-## noteToPropagate
-
-```ts
-async function noteToPropagate(t: StoredToken): Promise<SellerNote | undefined>
-```
-
-The note (promo + bonus) to carry when I sell/transfer an edition I hold: my own published note wins,
- else the note that came with this copy (sticky default → hands-off propagation).
-
-At `try { const p = await resolveSellerNote(provider, pubKeyHex, t.collectionId); if (p && noteHasCon...`:
-
-best-effort
-
 ## pruneIfEditionSpent
 
 ```ts
@@ -1357,9 +1344,10 @@ At `store.markSent(t.txId, t.outputIndex)`:
 
 The original UTXO is now spent; it was re-created at out[0] (token back to the holder = us, verbatim).
 
-At `storeEdition({ txId: r.replicaOutpoint.txId, outputIndex: r.replicaOutpoint.outputIndex, lockHex:...`:
+At `const shown = t.sellerNote || t.bonusValue ? { text: t.sellerNote ?? '', bonusKind: t.bonusKind, bonusValue: t.bonusValue } : null`:
 
-The buyer's new replica (out[1]) is also ours in a self-test — it carries the propagated note.
+The buyer's new replica (out[1]) is also ours in a self-test, kept with the note the edition shows here. Nothing about
+the note is written: no replica carries one.
 
 ## onTransferEdition
 
@@ -1458,7 +1446,8 @@ Toggle the recipient field by the chosen action (burn needs no recipient).
 async function onAirgapExport(): Promise<void>
 ```
 
-Step 1 (online): gather the edition + funding inputs and download a keyless signing request.
+Step 1 (online): gather the edition + funding inputs and download a keyless signing request. The coins are chosen by
+building the transfer with a stand-in key (`fundByBuilding`), so they cover its fee exactly on a machine with no key.
 
 At `const funding = await Promise.all(selected.map(async u => ({ utxo: u, sourceTx: await provider.ge...`:
 
@@ -1593,11 +1582,11 @@ async function onSendBsvExport(): Promise<void>
 
 Air-gap: gather the funding online and export an unsigned payment request to sign offline.
 
-At `const dry = await buildPaymentTx({ key: Signer.fromPrivateKey(crypto.getRandomValues(new Uint8Arr...`:
+At `const { funding, built: dry } = await planPayment(provider, form)`:
 
-Dry-run the build to surface the exact figure (and catch insufficient funds) before exporting. Uses a
-throwaway key purely for SIZING — the tx is never broadcast and the real signer rebuilds it — so this
-works even in watch-only mode where no private key is present.
+The coins chosen by building the payment (`planPayment`), which also gives the exact figure (and catches insufficient
+funds) before exporting. Built with a stand-in key purely for SIZING: the tx is never broadcast and the real signer
+rebuilds it, so this works even in watch-only mode where no private key is present.
 
 ## onSend
 
@@ -2755,13 +2744,12 @@ async function onFoenxyzSpend(t: StoredToken, spend: string, opts: { to?: string
 
 A card's button: the spend asked for, through `spendFoenxyz` (the wallet's coins, its confirm, its broadcast), as
 BRC-226's buttons send theirs. A transfer goes to the key typed above My NFTs, or to `opts.to` with its own confirm
-`opts.ask`; a price and a burst's fee and reward are asked for. A transfer or a replica carries a cover note as an
-edition's does: from an egg this wallet holds, this wallet's newest for the genesis collection (`noteToPropagate`);
-from someone else's, the note it came with (`fxEchoNote`); its confirm says so. A spend that waits (a hatch, an advance, a burst) states the network's time when it is sent, less a
+`opts.ask`; a price and a burst's fee and reward are asked for. No spend carries a cover note: a replica's new egg is
+kept with the note the egg shows (`fxEchoNote`), read before the spend, for this wallet's own display. A spend that waits (a hatch, an advance, a burst) states the network's time when it is sent, less a
 second, the time a spend can state and be final at once, so its clock starts when it is sent; a hatch brings the
 header of its egg's block (`getBlockHeaderBytes`). A buy's confirm says what the walk found (`fxWalkSays`), and its
 card's window closes once the buy is sent. Once sent, the token spent is marked sent and each token the spend made for
-this wallet is kept: a replica with the note it carried, any other with the note its token had (a burst's egg with
+this wallet is kept: a replica with the note its egg shows, any other with the note its token had (a burst's egg with
 none). It returns what was sent, or nothing.
 
 ## fxNoteFields
@@ -2778,9 +2766,9 @@ A cover note as a token record keeps it, as an edition's (`storeEdition`): its t
 async function fxEchoNote(t: StoredToken): Promise<SellerNote | undefined>
 ```
 
-The note someone else's egg came with, for a replica of it to carry, as a BRC-226 buyer's copy carries its seller's:
-the note in the egg's own transaction first, as every egg shares one collection and a wallet may hold many with
-different notes; then its holder's newest.
+The cover note an egg shows (`tokenNote`): its holder's own, else whoever passed it on, else its family's owner, each
+read where that writer's note sits; or a copy an older wallet wrote into its transaction. Read for this wallet's own
+display of a replica or a claimed copy, never written into a spend.
 
 ## fxGiftKey · fxGiftAbout · fxTokenOf
 
@@ -2801,7 +2789,7 @@ async function onFxGift(t: StoredToken): Promise<void>
 ```
 
 🎁 Gift, as a collection's copy makes its gift links (`onGiftCopies`). An egg's: asked how many, each link holding
-`foenxyzGiftSats`, then funded in one transaction (`createGiftVouchers`), each a key derived from this wallet's and the
+exactly its claim and hatch (`foenxyzGiftSats`), then funded in one transaction (`createGiftVouchers`), each a key derived from this wallet's and the
 egg's `fxGiftKey` (`deriveVoucherKey`), so they are recovered from the chain. A phoenix's gives the bird by one link:
 moved to the link's key, its notice carrying the claim's sats (`spendFoenxyz`, `noticeSats`); its card stays, marked
 `gifted`. The links shown at once (`showGiftLinksModal`).
@@ -2826,7 +2814,7 @@ async function onFxClaimGift(t: StoredToken, giftWif: string): Promise<void>
 
 🎁 Claim, on a gift link's card, as a collection's gift is claimed: its confirm says what the walk found (`fxWalkSays`);
 a wallet not yet backed up shows its seed phrase first, gated; then the claim, paid by the link alone
-(`claimFoenxyzGift`), an egg's copy carrying the note the egg came with (`fxEchoNote`); the new token kept in My NFTs.
+(`claimFoenxyzGift`), which carries no note; the new token kept in My NFTs with the note the egg shows (`fxEchoNote`).
 The claim follows the token from the card's output to its latest (`fxTip`) as it is built, since writing the seed down
 can take minutes and other links from the same egg may be claimed meanwhile.
 
@@ -2838,8 +2826,8 @@ async function onFxCoverNote(): Promise<void>
 
 📝 Cover note, on the card of an egg this wallet holds: the collection view's cover-note editor for the genesis
 collection (`FOENXYZ_COLLECTION`): heading, description, tags and a bonus, filled with this wallet's newest note, checked
-as `onSaveSellerNote` checks them and published by `publishSellerNote`. Every egg this wallet then transfers, onboards or
-replicates carries it. Refresh nft.sale then asks nft.sale to update the eggs it lists, as a collection's does.
+as `onSaveSellerNote` checks them and published by `publishSellerNote`, its 1 satoshi moved to the new note. Every egg
+this wallet then passes on shows it, read where it sits; no spend carries it. Refresh nft.sale then asks nft.sale to update the eggs it lists, as a collection's does.
 
 ## onFxOnboardPartner
 
@@ -3542,9 +3530,8 @@ function myPubKeyHash(): string
 async function recoverPublisherKey(collectionId: string, publisherHashHex: string): Promise<string | null>
 ```
 
-At `} catch {`:
-
-transient (e.g. TX1 not fetchable yet) — leave unresolved for a later pass
+The publisher's key from TX1 (`publisherKeyOf`), kept in the store once found. Null when TX1 cannot be read yet: left
+unresolved for a later pass.
 
 ## resolvePublisherKey
 
@@ -4189,8 +4176,14 @@ best-effort — a missing note is normal
 
 At `if (current == null && info.covenantHex) {`:
 
-Hands-off propagation: if the seller hasn't published their own, use the note that rode in on their
-edition (the on-chain echo from when they acquired it).
+A seller who wrote no note of their own: the copy an older wallet wrote into their latest sale, if any (2.22 and earlier
+copied the note into every sale).
+
+At `if (current == null && !isMine && info.covenantHex) {`:
+
+Else the author's note, the publisher found from TX1 (`publisherKeyOf`): what a buyer from a seller with no note of
+their own sees, his words: *"a holder's replicated token (resale) can carry their own note, overriding the author's
+note."*
 
 At `} catch {`:
 
@@ -4310,14 +4303,16 @@ At `const bond = tip.tokenSats`:
 Confirm against the EXACT total (fees + refundable bond + network fee) — known only after the tx is
 built, so confirmSpend gates the real spend, not just the fees. `approved` keeps a retry from re-asking.
 
-At `const needed = price + tip.tokenSats + 1200`:
+At `const needed = await giftClaimSats({ txId: tip.txId, outputIndex: tip.outputIndex, satoshis: tip.tokenSats, lockBytes: hexBytes(tip.lockHex) })`:
 
-Fund check: the buyer funds the price/fees + ONE bond (their replica, out[1]) + a miner-fee margin.
-out[0]'s bond rides forward from the spent edition input, so it isn't funded by the buyer.
+Fund check: the buyer funds the price/fees + ONE bond (their replica, out[1]) + the replica's own fee, measured by
+building it (`giftClaimSats`), with no margin: the fund prompt asks for exactly that, a single coin paying it with
+nothing over. out[0]'s bond rides forward from the spent edition input, so it isn't funded by the buyer.
 
 At `let echoNote = cvNote`:
 
-The note (promo + bonus) to carry to my copy: the seller's resolved note, or (fallback) whatever rode in.
+The note (promo + bonus) my copy shows here: the seller's, as the page resolved it, else a copy an older wallet wrote
+into the seller's latest sale. Kept for display; the purchase writes no note.
 
 At `try { echoNote = readNoteFromTx(await provider.getSourceTransaction(tip.txId), info.tx1Ref) } cat...`:
 
@@ -4333,7 +4328,7 @@ The tip was likely taken by another buyer (double-spend) — re-resolve the sell
 
 At `storeEdition({ txId: bought.replicaOutpoint.txId, outputIndex: bought.replicaOutpoint.outputIndex...`:
 
-The buyer's replica (out[1]) is now ours — track it with the note + bonus that rode in on the purchase.
+The buyer's replica (out[1]) is now ours: track it with the note + bonus the page showed.
 
 At `showViewButton(info, true)`:
 
@@ -4373,9 +4368,10 @@ Any holder: create N pre-funded free-gift links for a collection (each single-us
 
 At `let claimCost = 0, publisherCut = 0`:
 
-Per-voucher funding = the recipient's replica BOND + the claim's price/fees + miner fee + a small starter.
-What RETURNS on a claim differs by role: the publisher gets price + fees back (net ≈ bond + miner fee); a
-reseller gets only their own share back, so they additionally eat the publisher's cut.
+Per-voucher funding = the recipient's replica BOND + the claim's price/fees + the claim's own fee, measured by
+building it (`giftClaimSats`), nothing more. What RETURNS on a claim differs by role: the publisher gets price + fees
+back (net = bond + the claim's fee); a reseller gets only their own share back, so they additionally eat the
+publisher's cut.
 
 At `} catch {`:
 
@@ -4385,13 +4381,15 @@ At `const bond = t.tokenSats ?? EDITION_BOND_SATS`:
 
 unknown → assume the default (over-funding a voucher is harmless; under-funding fails the claim)
 
-At `const fundEach = bond + claimCost + MINER + 800`:
+At `fundEach = await giftClaimSats({ txId: t.txId, outputIndex: t.outputIndex, satoshis: bond, lockBytes: hexBytes(t.lockHex ?? '') })`:
 
-recipient starter
+★★ No starter and no guessed miner fee, his words: *"We should reduce it to only what is really needed."* The
+recipient gets the copy and nothing else.
 
-At `const netEach = bond + MINER + (iAmPublisher ? 0 : publisherCut)`:
+At `const netEach = fundEach - (claimCost - publisherCut) - (iAmPublisher ? publisherCut : 0)`:
 
-settled net once a gift is claimed
+settled net once a gift is claimed: the link, less what returns to this wallet (its holder's fee, and its publisher's
+cut when it is the publisher)
 
 At `const { nextIndex } = await scanGiftVouchers(provider, k, t.collectionId)`:
 

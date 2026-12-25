@@ -11,7 +11,7 @@ import {
   PHARLAP_OUTPUT_SATS,
   DEFAULT_FEE_PER_KB,
   getSafeUtxos,
-  selectFunding,
+  fundByBuilding,
   addFunding,
   signFunding,
   UNLOCK_P2PKH,
@@ -56,8 +56,8 @@ export async function buildTransferTx(opts) {
     tx.outputs.push({ value: 1, script: scriptForAddress(publisherAddress) })
   }
 
-  const changeVout = tx.outputs.length
-  tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
+  const changeVout = opts.change === false ? null : tx.outputs.length
+  if (changeVout != null) tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
 
   applyFee(tx, {
     inputValues: [tokenOut.value, ...opts.funding.map(f => f.utxo.satoshis)],
@@ -68,7 +68,7 @@ export async function buildTransferTx(opts) {
   tx.inputs[0].script = pushDropUnlock(opts.key.d, tx, 0, tokenOut.script, tokenOut.value).toBinary()
   signFunding(tx, opts.key, opts.funding, 1)
 
-  const changeSats = tx.outputs[changeVout]?.value ?? 0
+  const changeSats = changeVout == null ? 0 : tx.outputs[changeVout].value
   return {
     tx,
     txId: tx.txid(),
@@ -87,11 +87,7 @@ export async function createTransfer(
   opts,
 ) {
   const tokenSourceTx = await provider.getSourceTransaction(opts.tokenTxId)
-  const feeHeadroom = Math.ceil((500 * (opts.feePerKb ?? DEFAULT_FEE_PER_KB)) / 1000) + 200
-  const selected = selectFunding(await getSafeUtxos(provider), feeHeadroom)
-  const funding = selected.map(u => ({ utxo: u }))
-
-  const result = await buildTransferTx({
+  const { selected, built: result } = await fundByBuilding(await getSafeUtxos(provider), (funding, change) => buildTransferTx({
     key,
     tokenOutputIndex: opts.tokenOutputIndex,
     tokenSourceTx,
@@ -103,7 +99,8 @@ export async function createTransfer(
     publisherPubKeyHex: opts.publisherPubKeyHex,
     outputSats: opts.outputSats,
     feePerKb: opts.feePerKb,
-  })
+    change,
+  }))
 
   await provider.broadcast(result.tx.hex())
   provider.registerPendingTx(

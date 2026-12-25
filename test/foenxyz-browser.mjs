@@ -48,12 +48,13 @@ const shotsAt = process.argv.indexOf('--shots')
 const SHOTS = shotsAt > 0 ? resolve(process.argv[shotsAt + 1]) : null
 
 const linked = mkdtempSync(join(tmpdir(), 'fxw-'))
-for (const m of ['foenxyz', 'foenxyzBuilder', 'tokenCodec', 'foenxyzWalk', 'discussion']) await link({ entryPoints: [join(ROOT, 'src', `${m}.js`)], outfile: join(linked, `${m}.mjs`) })
+for (const m of ['foenxyz', 'foenxyzBuilder', 'tokenCodec', 'foenxyzWalk', 'discussion', 'sellerNote']) await link({ entryPoints: [join(ROOT, 'src', `${m}.js`)], outfile: join(linked, `${m}.mjs`) })
 const F = await import(pathToFileURL(join(linked, 'foenxyz.mjs')).href)
 const B = await import(pathToFileURL(join(linked, 'foenxyzBuilder.mjs')).href)
 const TC = await import(pathToFileURL(join(linked, 'tokenCodec.mjs')).href)
 const W = await import(pathToFileURL(join(linked, 'foenxyzWalk.mjs')).href)
 const DS = await import(pathToFileURL(join(linked, 'discussion.mjs')).href)
+const SN = await import(pathToFileURL(join(linked, 'sellerNote.mjs')).href)
 rmSync(linked, { recursive: true, force: true })
 
 // ── the network, as this test answers it ──────────────────────────────────────────────────────────────────────────
@@ -741,7 +742,7 @@ try {
   ok(await until(`document.querySelector('#tokenModalBody .fx-token')?.dataset.outpoint === '${offSale.txId}:0'`, 20000) && (await modalCard())?.buttons.length === 0 &&
      await statusNow() === 'This phoenix is not for sale.', 'a phoenix not for sale: its card, no Buy')
 
-  console.log("12 · the cover note, as a collection's: written on the egg card, carried by Transfer, 🤝 Onboard partner and Replicate")
+  console.log("12 · the cover note, as a collection's: written once on the egg card, carried by no spend, read where its writer's 1 sat sits")
   const noteIn = (tx) => tx.outputs.map((o) => TC.parseNoteScript(LockingScript.fromBinary(o.script))).find(Boolean) ?? null
   const COIN12 = { tx_hash: sha('the coin for the cover notes'), tx_pos: 0, value: 300000, height: 980000 }
   coins = [COIN12]
@@ -763,37 +764,36 @@ try {
   ok(await until("/^Published/.test(document.querySelector('.fxn-status')?.textContent ?? '')", 20000), `published: ${await ev("document.querySelector('.fxn-status')?.textContent")}`)
   const pub12 = broadcasts.length > sent12 ? Tx.parse(broadcasts[broadcasts.length - 1].hex) : null
   const n12 = pub12 && noteIn(pub12)
+  const at12 = SN.noteKeyOf(toHex(walletKey), W.FOENXYZ_COLLECTION)
   ok(n12 != null && n12.authorPubKeyHex === toHex(walletKey) && n12.fields.collectionRef === W.FOENXYZ_COLLECTION && n12.fields.heading === 'A copy of the very first egg' &&
-     n12.fields.text === 'Raise it under the moon.' && n12.fields.tags.join(' ') === 'foenxyz genesis' && n12.fields.bonusKind === 'code' && n12.fields.bonusValue === 'EGG1',
-     "★★ the note published as a collection's cover note is, naming the genesis collection")
-  coins = [{ tx_hash: pub12.txid(), tx_pos: 1, value: pub12.outputs[1].value, height: 0 }]
+     n12.fields.text === 'Raise it under the moon.' && n12.fields.tags.join(' ') === 'foenxyz genesis' && n12.fields.bonusKind === 'code' && n12.fields.bonusValue === 'EGG1' &&
+     pub12.outputs.length === 3 && pub12.outputs[1].value === 1 && toHex(pub12.outputs[1].script) === toHex(at12.script),
+     "★★ the note published as a collection's cover note is, naming the genesis collection, its 1 sat at the wallet's note address")
+  unspent.set(Buffer.from(createHash('sha256').update(at12.script).digest()).reverse().toString('hex'), [{ tx_hash: pub12.txid(), tx_pos: 1, value: 1, height: 0 }])
+  coins = [{ tx_hash: pub12.txid(), tx_pos: 2, value: pub12.outputs[2].value, height: 0 }]
   await ev("document.querySelector('.fxn-close').click(), 1")
 
   const other12 = Signer.fromPrivateKey(new Uint8Array(32).fill(31)).publicKey(), site12 = Signer.fromPrivateKey(new Uint8Array(32).fill(32)).publicKey()
   await ev(`document.getElementById('sendPubKey').value = '${toHex(other12)}', 1`)
   const g12 = await spendVia(toGive.txId, 0, 'transfer', [{ accept: true }])
-  const gn = g12.tx && noteIn(g12.tx)
-  ok(g12.tx?.outputs.length === 4 && gn?.authorPubKeyHex === toHex(other12) && gn.fields.collectionRef === W.FOENXYZ_COLLECTION && gn.fields.text === 'Raise it under the moon.' &&
-     gn.fields.heading === 'A copy of the very first egg' && /It carries the cover note, in 1 sat more\./.test(g12.said?.[0]?.message ?? ''),
-     `★★★ Transfer carries it, the new holder its author, after the 1-sat notice; its confirm says so (${g12.status})`)
+  ok(g12.tx?.outputs.length === 3 && noteIn(g12.tx) == null && !/cover note/.test(g12.said?.[0]?.message ?? ''),
+     `★★★ Transfer writes no note, and its confirm offers none: the egg, its 1-sat notice and the change (${g12.status})`)
 
   replies = [{ accept: true, text: toHex(site12) }, { accept: true }]
   const was12 = await statusNow(), before12 = broadcasts.length
   await ev(`${cardOf(toList.txId)}.querySelector('button[data-action="partner"]').click(), 1`)
   await until(`(() => { const t = document.getElementById('status').textContent; return t !== ${JSON.stringify(was12)} && /^(✅|Cancelled|The .* failed|That)/.test(t) })()`, 30000)
   const l12 = broadcasts.length > before12 ? Tx.parse(broadcasts[broadcasts.length - 1].hex) : null
-  const ln = l12 && noteIn(l12), lh = l12 && F.parseFoenxyzScript(l12.outputs[0].script)
+  const lh = l12 && F.parseFoenxyzScript(l12.outputs[0].script)
   const link12 = await ev("document.querySelector('.modal .pl-link')?.value ?? ''")
-  ok(lh != null && toHex(lh.holder) === toHex(site12) && ln?.authorPubKeyHex === toHex(site12) && ln.fields.text === 'Raise it under the moon.' &&
-     link12 === `${new URL(BASE).origin}/#fx=${l12.txid()}:0`,
-     `★★★ 🤝 Onboard partner: the egg to the listing wallet typed in, carrying the note; the partner's link is the egg's link (${link12})`)
+  ok(lh != null && toHex(lh.holder) === toHex(site12) && noteIn(l12) == null && link12 === `${new URL(BASE).origin}/#fx=${l12.txid()}:0`,
+     `★★★ 🤝 Onboard partner: the egg to the listing wallet typed in, no note with it; the partner's link is the egg's link (${link12})`)
   await ev("document.querySelector('.modal .pl-close')?.click(), 1")
 
   const c12 = await spendVia(toCopy.txId, 0, 'replicate', [{ accept: true }])
-  const cn = c12.tx && noteIn(c12.tx)
-  ok(c12.tx?.outputs.length === 6 && cn?.authorPubKeyHex === toHex(walletKey) && cn.fields.text === 'Raise it under the moon.' &&
+  ok(c12.tx?.outputs.length === 5 && noteIn(c12.tx) == null &&
      (await stored()).find(t => t.txId === c12.id && t.outputIndex === 1)?.sellerNote === 'Raise it under the moon.',
-     '★★ Replicate of its own egg carries it, and the new egg keeps it')
+     "★★★ Replicate of its own egg writes no note; the new egg shows the wallet's own, read where its 1 sat sits")
 
   const seller12 = Signer.fromPrivateKey(new Uint8Array(32).fill(33))
   const theirEgg12 = F.foenxyzScript(egg({ fee: 2, reward: 1 }, seller12.publicKey()))
@@ -802,9 +802,9 @@ try {
     [{ value: 1, script: theirEgg12 }, { value: 1, script: sellerNote12 }], 0)
   raw.set(theirs12.txid(), theirs12.hex())
   const e12 = await viaPanel('btnFxReplicate', [{ accept: true }], `${theirs12.txid()}:0`)
-  const en = e12.tx && noteIn(e12.tx)
-  ok(en?.authorPubKeyHex === toHex(walletKey) && en.fields.text === 'From the seller.' && en.fields.heading === 'Their egg' && await isHeld(e12.id, 1),
-     "★★ Replicate of someone's egg carries the note it came with: the buyer's copy keeps the seller's note")
+  ok(e12.tx != null && noteIn(e12.tx) == null && await isHeld(e12.id, 1) &&
+     (await stored()).find(t => t.txId === e12.id && t.outputIndex === 1)?.sellerNote === 'From the seller.',
+     "★★ Replicate of someone's egg writes no note; the copy shows the seller's, from where an older wallet left it")
 
   if (canJudge && g12.tx && l12 && c12.tx && e12.tx) {
     const value12 = (x) => { const k = `${toHex(Uint8Array.from(x.txid).reverse())}:${x.vout}`; if (k === `${COIN12.tx_hash}:0`) return COIN12.value
@@ -814,7 +814,7 @@ try {
     const cases = [...caseOf(g12.tx, toGive.lockHex), ...caseOf(l12, toList.lockHex), ...caseOf(c12.tx, toCopy.lockHex), ...caseOf(e12.tx, toHex(theirEgg12)),
       ...pub12.inputs.map((x, k) => ({ tx: pub12.hex(), input: k, lock: walletLock, amount: value12(x), unlock: toHex(x.script) }))]
     const v = JSON.parse(execFileSync('php', [JUDGE, 'judge'], { input: JSON.stringify(cases), maxBuffer: 1 << 28 }).toString())
-    ok(cases.every(c => c.amount > 0) && v.every(x => x.ok), `★★★ the note's publish and the four spends carrying it, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
+    ok(cases.every(c => c.amount > 0) && v.every(x => x.ok), `★★★ the note's publish and the four spends, judged whole: ${v.filter(x => x.ok).length} of ${v.length} inputs accepted`)
   }
 
   console.log("13 · copies of one egg in one card, as a collection's copies")
@@ -896,7 +896,7 @@ try {
      "★ an egg this wallet holds: 🎁 Gift, 📥 Gift links and ♻ Reclaim gifts, as a collection's copy has them")
   if (SHOTS) { await until("document.getAnimations().every(a => a.playState !== 'running')"); await shot('gift-buttons-egg.png') }
   ok(await press(giftEgg.txId, 'giftlinks') === 'No gift links for this egg yet.', '📥 Gift links before any: none yet')
-  const each14 = B.foenxyzGiftSats(F.parseFoenxyzScript(Buffer.from(giftEgg.lockHex, 'hex')), 1)
+  const each14 = await B.foenxyzGiftSats({ txId: giftEgg.txId, outputIndex: 0, satoshis: 1, lockBytes: Buffer.from(giftEgg.lockHex, 'hex') })
   replies = [{ accept: true, text: '2' }, { accept: true }]
   const sent14 = broadcasts.length, asked14 = dialogs.length
   await press(giftEgg.txId, 'gift')
@@ -944,7 +944,7 @@ try {
   const theirEgg15 = F.foenxyzScript(egg({ fee: 500, reward: 200, laid: B979.time - 86400 }, giver.publicKey()))
   const eggTx15 = minted("the giver's egg", theirEgg15)
   const eggVoucher = Signer.fromPrivateKey(new Uint8Array(32).fill(30))
-  const eggEach = B.foenxyzGiftSats(F.parseFoenxyzScript(theirEgg15), 1)
+  const eggEach = await B.foenxyzGiftSats({ txId: eggTx15.txid(), outputIndex: 0, satoshis: 1, lockBytes: theirEgg15 })
   const fund15 = new Tx(2, [{ txid: wire("the giver's coin for its link"), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], [{ value: eggEach, script: eggVoucher.lockingScript() }], 0)
   raw.set(fund15.txid(), fund15.hex())
   unspent.set(hashOf(eggVoucher.lockingScript()), [{ tx_hash: fund15.txid(), tx_pos: 0, value: eggEach, height: 980003 }])
@@ -983,7 +983,7 @@ try {
   const theirBird15 = F.foenxyzScript(bird({ stage: 4 }, giver.publicKey()))
   const birdTx15 = minted("the giver's phoenix", theirBird15)
   const birdVoucher = Signer.fromPrivateKey(new Uint8Array(32).fill(31))
-  const birdEach = B.foenxyzGiftSats(F.parseFoenxyzScript(theirBird15), 1)
+  const birdEach = await B.foenxyzGiftSats({ txId: birdTx15.txid(), outputIndex: 0, satoshis: 1, lockBytes: theirBird15 })
   const giverCoin = { utxo: { txId: sha("the giver's coin for the bird's link"), outputIndex: 0, satoshis: 100000, script: '' } }
   const gaveBird = await B.buildFoenxyzSpendTx({ spend: 'transfer', token: { txId: birdTx15.txid(), outputIndex: 0, satoshis: 1, lockBytes: theirBird15 }, key: giver,
     funding: [giverCoin], newHolderPubKey: birdVoucher.publicKey(), noticeSats: birdEach })
@@ -1019,7 +1019,7 @@ try {
   await ev("document.querySelector('.tab[data-tab=\"tokens\"]').click(), 1")
   ok(await until(`${cardOf(myBird16.txId)}?.querySelector('button[data-action="gift"]') != null`, 15000) && await actionsOn(myBird16.txId) === 'gift',
      'a phoenix this wallet holds: its card offers 🎁 Gift')
-  const each16 = B.foenxyzGiftSats(F.parseFoenxyzScript(Buffer.from(myBird16.lockHex, 'hex')), 1)
+  const each16 = await B.foenxyzGiftSats({ txId: myBird16.txId, outputIndex: 0, satoshis: 1, lockBytes: Buffer.from(myBird16.lockHex, 'hex') })
   replies = [{ accept: true }]
   const sent16 = broadcasts.length, asked16 = dialogs.length
   const gaveSaid = await press(myBird16.txId, 'gift')

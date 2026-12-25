@@ -117,7 +117,7 @@ sats, but for the burst's egg, which holds its generation: one sat more than its
 ## buildFoenxyzSpendTx
 
 ```ts
-export async function buildFoenxyzSpendTx(opts): Promise<{ tx, txId, tokenVouts, changeVout }>
+export async function buildFoenxyzSpendTx(opts): Promise<{ tx, txId, tokenVouts, changeVout, fee }>
 ```
 
 A spend of a token: `spend`, its name; `token`, `{ txId, outputIndex, satoshis, lockBytes }`; `key`, the wallet's,
@@ -125,28 +125,22 @@ which pays and, for a signed spend, signs; `funding`, its coins; and as the spen
 replicate's or a buy's new holder, the wallet's own unless given; a transfer's, always given), `lockTime`, `header`,
 `newPrice`, `newFee`, `newReward`. A transfer adds the wallet's 1-sat notice to the new holder at output 1, as Phar Lap
 2's BRC-226 transfer does; with `noticeSats` the notice carries that many (a bird's gift link rides on it), the covenant
-taking it as one of the spender's own outputs. `changeAddress`, when given, takes the change in place of `key`. With `note` (a cover note with content), a transfer or a replica carries it next, as a BRC-226
-transfer or replica does: a 1-sat note record naming `FOENXYZ_COLLECTION`, its author the new holder; the covenant takes
-it as one of the spender's own outputs. `tokenVouts` are the outputs holding a token.
+taking it as one of the spender's own outputs. `changeAddress`, when given, takes the change in place of `key`; with
+`change: false` there is none, what is left after the fee going to the miner. `tokenVouts` are the outputs holding a
+token; `fee` is what the built size costs at the rate (`applyFee`'s), the least its coins must leave.
 
-## SPEND_BYTES
-
-```ts
-const SPEND_BYTES = 4000
-```
-
-The most a spend is expected to take, a replication with one coin being about 3,700 bytes: the fee the coins are
-picked to cover before the spend is built and its real fee set.
+★★ No spend carries a cover note ([sellerNote.md](sellerNote.md)): a note is written once, by its writer's own
+  transaction, and read from where its 1 satoshi sits.
 
 ## sendFromWallet
 
 ```ts
-async function sendFromWallet(provider, params, pays: number, build, spent = []): Promise<{ tx, txId, tokenVouts, changeVout }>
+async function sendFromWallet(provider, params, build, spent = []): Promise<{ tx, txId, tokenVouts, changeVout }>
 ```
 
 A transaction sent from the wallet, as `replicateEdition` sends a BRC-226 replication: its coins picked from
-`getSafeUtxos` (never a 1-sat coin) to cover `pays`, the fee for `SPEND_BYTES` and 1,000 sats to spare; the
-transaction built from them (`build`); `confirmSpend` asked with what leaves the wallet, and nothing sent if it says no
+`getSafeUtxos` (never a 1-sat coin) by building it (`fundByBuilding`), with change and then without, a coin added
+only when it is short; `confirmSpend` asked with what leaves the wallet, and nothing sent if it says no
 (`SPEND_CANCELLED`); then broadcast, and what it spent (`spent`, and the coins) recorded, its change as the wallet's
 next coin (`registerPendingTx`).
 
@@ -156,31 +150,59 @@ next coin (`registerPendingTx`).
 export async function spendFoenxyz(provider, key, params): Promise<{ tx, txId, tokenVouts, changeVout }>
 ```
 
-A spend sent from the wallet (`sendFromWallet`), paying out what it pays: a replica's fee, reward and bond, a buy's
-price, a transfer's notice (1 sat, or `noticeSats`), a burst's one sat more for its egg's bond, and a carried cover
-note's 1 sat; the token it spends recorded as spent.
+A spend sent from the wallet (`sendFromWallet`), its coins covering whatever it pays out, as built: a replica's fee,
+reward and bond, a buy's price, a transfer's notice (1 sat, or `noticeSats`), a burst's one sat more for its egg's
+bond; the token it spends recorded as spent.
+
+## paidBeyond
+
+```ts
+const paidBeyond = (r, first: number) => number
+```
+
+What a built spend pays out from output `first` on, its change left out: what a link pays beyond its token's own bond.
+
+## standInCoin
+
+```ts
+const standInCoin = (token) => FundingInput[]
+```
+
+One stand-in coin of `STAND_IN_SATS`, for building a spend only to measure its fee.
+
+## hatchSats
+
+```ts
+async function hatchSats(egg, feePerKb?: number): Promise<number>
+```
+
+A hatch's own fee, with no change output: measured by building one with a stand-in key, an 80-byte header and the egg's
+laying time. Every egg of a family has a script of one size, so any of its eggs measures every hatch.
 
 ## foenxyzGiftSats
 
 ```ts
-export function foenxyzGiftSats(s: FoenxyzState, bond: number, feePerKb = DEFAULT_FEE_PER_KB): number
+export async function foenxyzGiftSats(token: { txId, outputIndex, satoshis, lockBytes }, opts?: { feePerKb? }): Promise<number>
 ```
 
-What one gift link holds, fixed, as Phar Lap 2 funds a collection's gift links: for an egg, a replica's fee, reward and
-bond, a cover note's 1 sat, and the fees of two spends (`SPEND_BYTES` each), enough to claim a copy and hatch it; for a
-phoenix, the claim's 1-sat notice and one spend's fee. Measured on real spends (test 10): an egg's claim and hatch cost
-639 sats of the 808 held for them.
+What one gift link holds, exactly, measured by building its claim with stand-in keys: for an egg, the replica's bond,
+fee and reward, the claim's own fee and the hatch's own fee (`hatchSats`), so the claim's change is the hatch's fee and
+the hatch leaves nothing; for a phoenix, the claim's 1-sat notice and its own fee, with no change. ★★ No margin, his words:
+*"We should reduce it to only what is really needed."* Measured on the genesis family at 101 sat/KB: an egg's link 635
+sats (2.22 held 812), a phoenix's 266 (2.22: 405).
 
 ## claimFoenxyzGift
 
 ```ts
-export async function claimFoenxyzGift(provider, recipientKey, params: { giftWif, token, note?, feePerKb?, latest?: () => Promise<token> }): Promise<{ tx, txId, tokenVouts, changeVout, tokenVout }>
+export async function claimFoenxyzGift(provider, recipientKey, params: { giftWif, token, feePerKb?, latest?: () => Promise<token> }): Promise<{ tx, txId, tokenVouts, changeVout, tokenVout }>
 ```
 
 A gift link claimed, paid by the link's own coins alone (found by its key's script), as `claimGiftEdition` claims a
 collection's: an egg is replicated, its copy (output 1) the recipient's; a phoenix, held by the link's key, is
-transferred to the recipient. The change is the recipient's, recorded as the wallet's next coin. A link with no coins
-left says it has been claimed. Its giver takes a bird back the same way, as its own recipient.
+transferred to the recipient. Built with change, then without (`firstThatPays`): an egg's link holds its claim and its
+hatch exactly, so the change is the hatch's fee; a phoenix's holds its claim exactly, so there is none. The change is the
+recipient's, recorded as the wallet's next coin. A link with no coins left says it has been claimed. Its giver takes a
+bird back the same way, as its own recipient. No claim carries a note.
 
 With `latest`, the token is read just before the claim is built, not taken from `token`, and a claim that another got
 in ahead of is built again on the token's new output (`sendRebuilding`): many links from one egg can be claimed at
@@ -192,8 +214,8 @@ once. The link's coins are read again each time, so a link claimed meanwhile say
 export async function buildFoenxyzMintTx(opts): Promise<{ tx, txId, tokenVouts, changeVout }>
 ```
 
-A first token: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the coins given. The
-wallet offers no mint; the tests make their first tokens with it.
+A first token: `state` written whole at output 0, holding `satoshis` (1 unless given), paid by the coins given; with
+`change: false`, no change output. The wallet offers no mint; the tests make their first tokens with it.
 
 ## buildFoenxyzGenesisTx
 
@@ -213,6 +235,15 @@ export const scriptHashOf = (lockBytes: Uint8Array): string =>
 
 A script's hash as WhatsOnChain indexes it: SHA-256, its bytes reversed, in hex.
 
+## foenxyzHolderOf
+
+```ts
+export const foenxyzHolderOf = (script) => string | null
+```
+
+The holder of a foenxyz token from its script, lower-case hex, or null for a script that is not one: what `tokenNote`
+reads along a token's line.
+
 ## scanIncomingFoenxyz
 
 ```ts
@@ -223,5 +254,7 @@ The foenxyz tokens this wallet holds, found as Phar Lap 2 finds its BRC-226 edit
 transaction in its history is read, each output that is a token held by this wallet's key is noted, and each noted
 script asked for where it is unspent. A token's state is in its script, so a script names one state; twins, which
 share one, are each found. One the history shows spent is left out, even where an index still lists it. With `cache` (a check since
-the last), only transactions above `sinceHeight` are read, and the scripts already held are asked for again. A cover
-note carried in a token's transaction comes with it (`sellerNote`), as with an edition.
+the last), only transactions above `sinceHeight` are read, and the scripts already held are asked for again. Each token
+comes with the cover note it shows (`sellerNote`, from `tokenNote`): its holder's, else its giver's, else its family
+owner's, each read where that writer's note sits.
+

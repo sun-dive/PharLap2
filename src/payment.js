@@ -2,7 +2,7 @@
 import { Tx } from '../impl/js/transaction.mjs'
 import { applyFee } from '../impl/js/coins.mjs'
 import { scriptForAddress } from '../impl/js/address.mjs'
-import { DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding, addFunding, signFunding, UNLOCK_P2PKH } from './collectionBuilder.js'
+import { DEFAULT_FEE_PER_KB, getSafeUtxos, fundByBuilding, standInKey, addFunding, signFunding, UNLOCK_P2PKH } from './collectionBuilder.js'
 
 export function assertValidAddress(addr) {
   try { scriptForAddress(addr) } catch { throw new Error('Invalid BSV address') }
@@ -25,33 +25,39 @@ export async function buildPaymentTx(opts) {
     tx.outputs.push({ value: 0, script: toScript })
   } else {
     tx.outputs.push({ value: opts.amountSats, script: toScript })
-    changeVout = tx.outputs.length
+    if (opts.change !== false) {
+      changeVout = tx.outputs.length
+      tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
+    }
     absorbVout = changeVout
-    tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
   }
 
-  applyFee(tx, {
-    inputValues: opts.funding.map(f => f.utxo.satoshis),
-    unlockingSizes: opts.funding.map(() => UNLOCK_P2PKH),
-    changeVout: absorbVout,
-    satPerKb: opts.feePerKb ?? DEFAULT_FEE_PER_KB,
-  })
+  try {
+    applyFee(tx, {
+      inputValues: opts.funding.map(f => f.utxo.satoshis),
+      unlockingSizes: opts.funding.map(() => UNLOCK_P2PKH),
+      changeVout: absorbVout,
+      satPerKb: opts.feePerKb ?? DEFAULT_FEE_PER_KB,
+    })
+  } catch (e) {
+    if (opts.sendMax && Number.isInteger(e?.short)) throw Object.assign(new Error('Funds too small to cover the network fee'), { short: e.short })
+    throw e
+  }
   signFunding(tx, opts.key, opts.funding)
 
-  const sentSats = opts.sendMax ? (tx.outputs[0]?.value ?? 0) : opts.amountSats
-  if (sentSats < 1) throw new Error('Funds too small to cover the network fee')
-  const changeSats = changeVout != null ? (tx.outputs[changeVout]?.value ?? 0) : 0
+  const sentSats = opts.sendMax ? tx.outputs[0].value : opts.amountSats
+  const changeSats = changeVout != null ? tx.outputs[changeVout].value : 0
   return { tx, txId: tx.txid(), sentSats, changeVout: changeSats > 0 ? changeVout : null, changeSats }
 }
 
-export async function gatherPaymentFunding(
-  provider,
-  opts,
-) {
+export async function planPayment(provider, opts, key = standInKey()) {
   const safe = await getSafeUtxos(provider)
-  const feeHeadroom = Math.ceil((400 * (opts.feePerKb ?? DEFAULT_FEE_PER_KB)) / 1000) + 200
-  const selected = opts.sendMax ? safe : selectFunding(safe, opts.amountSats + feeHeadroom)
-  return selected.map(u => ({ utxo: u }))
+  if (opts.sendMax) {
+    const funding = safe.map(utxo => ({ utxo }))
+    return { funding, built: await buildPaymentTx({ ...opts, key, funding }) }
+  }
+  const { funding, built } = await fundByBuilding(safe, (funding, change) => buildPaymentTx({ ...opts, key, funding, change }))
+  return { funding, built }
 }
 
 export async function sendPayment(
@@ -59,8 +65,7 @@ export async function sendPayment(
   key,
   opts,
 ) {
-  const funding = await gatherPaymentFunding(provider, opts)
-  const result = await buildPaymentTx({ key, funding, ...opts })
+  const { funding, built: result } = await planPayment(provider, opts, key)
   await provider.broadcast(result.tx.hex())
   provider.registerPendingTx(
     result.txId,

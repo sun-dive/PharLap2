@@ -92,11 +92,18 @@ Settle the change on a transaction whose inputs are ALREADY chosen.
   (1 + 72 sig + 1 + 33 key), 73 for a bare signature. ⛔ Guessing P2PKH for something else under-pays
   the fee silently, and the transaction simply never confirms.
 
-⚠ The change output is KEPT even when small, and is not dropped as dust. That matches the deployed
-  behaviour exactly - measured - and this chain has no dust floor to drop it for. A caller that wants
-  to fold a tiny change into the fee can look at the returned value and decide.
+⛔ A change output holds at least `MIN_OUTPUT`, 1 satoshi. One that would come out at 0 is refused as 1
+  satoshi short: a 0-satoshi output is refused as dust before any script runs, so the transaction could
+  never be sent. A small change of 1 satoshi or more is kept; this chain has no higher floor.
+
+★ `changeVout` of `null` builds with no change output. The inputs must then cover the outputs and the fee,
+  and anything left over goes to the miner: at most what a change output and its 1 satoshi would have
+  cost, when the caller tries with change first (`firstThatPays` in collectionBuilder.js does).
+
+★ Short, it throws with `short` on the error: how many satoshis would make it pay, so a caller choosing
+  coins knows how much more to add.
 
 @param tx            mutated in place: `tx.outputs[changeVout].value` is set
 @param inputValues   the satoshis of each input, in input order
-@param changeVout    which output is the change
-@returns `{ fee, change, size }`
+@param changeVout    which output is the change, or `null` for none
+@returns `{ fee, change, size }`: `fee` is what the size costs at the rate, the least the inputs must leave

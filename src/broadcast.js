@@ -1,13 +1,10 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
-import { Tx } from '../impl/js/transaction.mjs'
 import { LockingScript } from '../impl/js/script.mjs'
-import { applyFee } from '../impl/js/coins.mjs'
 import { toHex } from '../impl/js/bytes.mjs'
 import { addressFromPubHex } from './bytes.js'
-import { addFunding, signFunding, UNLOCK_P2PKH } from './collectionBuilder.js'
 import { buildMessageScript, parseMessageScript } from './tokenCodec.js'
 import { buildEnvelope, openPublicEnvelope } from './messageCodec.js'
-import { PHARLAP_OUTPUT_SATS, DEFAULT_FEE_PER_KB, getSafeUtxos, selectFunding } from './collectionBuilder.js'
+import { PHARLAP_OUTPUT_SATS, getSafeUtxos, fundOutputs } from './collectionBuilder.js'
 
 export const MAX_BROADCAST_BYTES = 480
 const MAX_BROADCAST_SCAN = 50
@@ -26,28 +23,14 @@ export async function publishBroadcast(
     senderAlias, sentAt: Date.now(),
   })
 
-  const selected = selectFunding(await getSafeUtxos(provider), PHARLAP_OUTPUT_SATS + 600)
-  const funding = await Promise.all(
-    selected.map(u => ({ utxo: u })),
-  )
-  const tx = new Tx(1, [], [], 0)
-  addFunding(tx, funding)
-  tx.outputs.push({
+  const { selected, built: { tx, changeVout } } = await fundOutputs(await getSafeUtxos(provider), key, [{
     value: PHARLAP_OUTPUT_SATS,
     script: buildMessageScript(pubHex, { ref: collectionId, envelope }).toBinary(),
-  })
-  tx.outputs.push({ value: 0, script: key.lockingScript() })
-  applyFee(tx, {
-    inputValues: funding.map(f => f.utxo.satoshis),
-    unlockingSizes: funding.map(() => UNLOCK_P2PKH),
-    changeVout: 1,
-    satPerKb: DEFAULT_FEE_PER_KB,
-  })
-  signFunding(tx, key, funding)
+  }])
   await provider.broadcast(tx.hex())
   const txId = tx.txid()
   provider.registerPendingTx(txId, selected.map(u => ({ txId: u.txId, outputIndex: u.outputIndex })),
-    (tx.outputs[1]?.value ?? 0) > 0 ? { outputIndex: 1, satoshis: tx.outputs[1].value ?? 0 } : undefined)
+    changeVout != null ? { outputIndex: changeVout, satoshis: tx.outputs[changeVout].value } : undefined)
   return txId
 }
 

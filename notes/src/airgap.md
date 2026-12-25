@@ -33,8 +33,6 @@ export interface AirgapRequest {
   edition?: AirgapInput & { lockHex: string }
   /** transfer: the recipient's 33-byte pubkey (hex). */
   newOwnerPubKeyHex?: string
-  /** transfer: optional seller note to carry to the new owner. */
-  note?: SellerNote
   /** payment: a plain BSV P2PKH spend to an address. */
   payment?: { toAddress: string; amountSats: number; sendMax?: boolean }
   /** P2PKH funding inputs for the fee (transfer) or the whole spend (payment) — owner-signed offline. */
@@ -61,12 +59,14 @@ A funding input together with the transaction that created it; the request carri
 export function buildAirgapRequest(
   action: AirgapAction,
   edition: EditionUtxo & { sourceTx: Tx },
-  opts: { newOwnerPubKeyHex?: string; note?: SellerNote; funding?: AirgapFunding[]; feePerKb?: number; summary?: string } = {},
+  opts: { newOwnerPubKeyHex?: string; funding?: AirgapFunding[]; feePerKb?: number; summary?: string } = {},
 ): AirgapRequest
 ```
 
 Build the request on the WATCH side. The caller gathers `edition` (with its sourceTx) + `funding` via the
- provider; this just serializes them — no key involved.
+ provider, the coins chosen by building the spend with a stand-in key (`fundByBuilding`); this just serializes them,
+ no key involved. The offline signer builds with those coins, with change and then without (`firstThatPays`), so it
+ makes the transaction the watch side measured. No transfer carries a note.
 
 ## buildAirgapPaymentRequest
 

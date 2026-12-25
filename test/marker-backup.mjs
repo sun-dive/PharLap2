@@ -261,7 +261,8 @@ let afterFirst
     async getUnspentByScriptHash() { one++; return [] },
     async getUnspentByScriptHashes(hashes) { many++; return new Map(hashes.map(h => [h, [{ txId: genesis.txId, outputIndex: ev, satoshis: 1, height: 100 }]])) } }
   const viaBulk = await EB.scanIncomingEditions(bulky, HOLDER.pub, { scripts: new Map([[toHex(genesis.tx.outputs[ev].script), TX1]]), sinceHeight: 100 }, [])
-  ok(many === 1 && one === 0 && viaBulk.some(f => f.txId === genesis.txId), `★★ every edition is checked in one bulk call (${many} bulk, ${one} single)`)
+  ok(many === 1 && viaBulk.some(f => f.txId === genesis.txId), `★★ every edition is checked in one bulk call (${many} bulk)`)
+  ok(one === 1, `★ …and its note read where its holder's 1 sat sits, one lookup (${one}); minted, it passed through no one, and TX1 is not on this net to name its author`)
   // a restore from a file: the list is empty, the history names the transaction as already read, and only
   // the backup says to read it. ⚠ It must be read: a height from the history must not turn it into a skip.
   const restored = await EB.scanIncomingEditions(old, HOLDER.pub, { scripts: new Map(), sinceHeight: 100 }, [genesis.txId])

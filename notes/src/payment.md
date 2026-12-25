@@ -51,6 +51,8 @@ export async function buildPaymentTx(opts: {
   sendMax?: boolean
   funding: FundingInput[]
   feePerKb?: number
+  /** false: no change output, what is left after the fee to the miner (`fundByBuilding` tries it second). */
+  change?: boolean
 }): Promise<PaymentTxResult>
 ```
 
@@ -60,24 +62,24 @@ At `let changeVout = null`:
   that is our own change; for sendMax it is the RECIPIENT, which is what sweeps the wallet. Same
   mechanism, two meanings - and stating it that way is why one call covers both.
 
-## gatherPaymentFunding
+⛔ Either way that output holds at least 1 satoshi (`applyFee`): a sweep that would deliver 0 is refused, as is one
+  that cannot cover its fee, both as 'Funds too small to cover the network fee'.
+
+## planPayment
 
 ```ts
-export async function gatherPaymentFunding(
+export async function planPayment(
   provider: WalletProvider,
-  opts: { amountSats: number; sendMax?: boolean; feePerKb?: number },
-): Promise<FundingInput[]>
+  opts: { toAddress: string; amountSats: number; sendMax?: boolean; feePerKb?: number },
+  key: Signer = standInKey(),
+): Promise<{ funding: FundingInput[], built: PaymentTxResult }>
 ```
 
-Gather funding for a payment: everything (sendMax) or enough to cover amount + fee headroom.
+A payment's coins and the payment built from them: everything (sendMax), or chosen by building it (`fundByBuilding`),
+a coin added only when it is short. With no key given it is built with a stand-in key, its fee the same: how the
+offline export chooses coins on a machine that holds no key.
 
-At `const feeHeadroom = Math.ceil((400 * (opts.feePerKb ?? DEFAULT_FEE_PER_KB)) / 1000) + 200`:
-
-~200 B base + ~148 B/input; headroom is generous (change absorbs the slack).
-
-At `return selected.map(u => ({ utxo: u }))`:
-
-★ No parent transactions fetched: the script and amount are stated when signing, so a payment now
+★ No parent transactions fetched: the script and amount are stated when signing, so a payment
   costs one UTXO query rather than one query plus a fetch per input.
 
 ## sendPayment

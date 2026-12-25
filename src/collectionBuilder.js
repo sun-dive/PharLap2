@@ -1,7 +1,7 @@
 // © 2026 sun-dive — Business Source License 1.1 (see LICENSE).
 import { Tx } from '../impl/js/transaction.mjs'
 import { applyFee } from '../impl/js/coins.mjs'
-import { txidToWire } from '../impl/js/signer.mjs'
+import { Signer, txidToWire } from '../impl/js/signer.mjs'
 import { sha256 as nobleSha256 } from '../vendor/noble-hashes/sha2.js'
 import { toHex } from '../impl/js/bytes.mjs'
 
@@ -46,16 +46,54 @@ export async function getSafeUtxos(provider) {
   return utxos.filter(u => u.satoshis > PHARLAP_OUTPUT_SATS)
 }
 
-export function selectFunding(utxos, target) {
-  const sorted = [...utxos].sort((a, b) => b.satoshis - a.satoshis)
-  const picked = []
-  let total = 0
-  for (const u of sorted) {
-    picked.push(u)
-    total += u.satoshis
-    if (total >= target) return picked
+export const STAND_IN_SATS = 1e15
+
+export const standInKey = () => Signer.fromPrivateKey(crypto.getRandomValues(new Uint8Array(32)))
+
+export async function firstThatPays(builds) {
+  let shortest = null
+  for (const build of builds) {
+    try { return await build() } catch (e) {
+      if (!Number.isInteger(e?.short)) throw e
+      if (shortest == null || e.short < shortest.short) shortest = e
+    }
   }
-  throw new Error(`Insufficient funds: have ${total} sats, need ~${target}`)
+  throw shortest
+}
+
+export async function fundByBuilding(utxos, build) {
+  const coins = [...utxos].sort((a, b) => b.satoshis - a.satoshis)
+  for (let n = Math.min(1, coins.length); ;) {
+    const selected = coins.slice(0, n)
+    const funding = selected.map(utxo => ({ utxo }))
+    try {
+      return { selected, funding, built: await firstThatPays([() => build(funding, true), () => build(funding, false)]) }
+    } catch (e) {
+      if (!Number.isInteger(e?.short)) throw e
+      if (n === coins.length) {
+        throw new Error(`Insufficient funds: have ${coins.reduce((s, u) => s + u.satoshis, 0)} sats, need ${e.short} more`)
+      }
+      for (let added = 0; n < coins.length && added < e.short; n++) added += coins[n].satoshis
+    }
+  }
+}
+
+export function fundOutputs(utxos, key, outputs, feePerKb = DEFAULT_FEE_PER_KB) {
+  return fundByBuilding(utxos, (funding, change) => {
+    const tx = new Tx(1, [], [], 0)
+    addFunding(tx, funding)
+    tx.outputs.push(...outputs)
+    const changeVout = change ? tx.outputs.length : null
+    if (changeVout != null) tx.outputs.push({ value: 0, script: key.lockingScript() })
+    applyFee(tx, {
+      inputValues: funding.map(f => f.utxo.satoshis),
+      unlockingSizes: funding.map(() => UNLOCK_P2PKH),
+      changeVout,
+      satPerKb: feePerKb,
+    })
+    signFunding(tx, key, funding)
+    return { tx, changeVout }
+  })
 }
 
 export function sha256Hex(bytes) {
@@ -87,8 +125,8 @@ export async function buildTemplateTx(opts) {
     tx.outputs.push({ value: sats, script: buildMockupScript(publisherPub, opts.mockup).toBinary() })
   }
 
-  const changeVout = tx.outputs.length
-  tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
+  const changeVout = opts.change === false ? null : tx.outputs.length
+  if (changeVout != null) tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
 
   applyFee(tx, {
     inputValues: opts.funding.map(f => f.utxo.satoshis),
@@ -98,7 +136,7 @@ export async function buildTemplateTx(opts) {
   })
   signFunding(tx, opts.key, opts.funding)
 
-  const changeSats = tx.outputs[changeVout]?.value ?? 0
+  const changeSats = changeVout == null ? 0 : tx.outputs[changeVout].value
   return {
     tx,
     tx1Id: tx.txid(),
@@ -129,8 +167,8 @@ export async function buildGenesisTx(opts) {
     })
   }
 
-  const changeVout = tx.outputs.length
-  tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
+  const changeVout = opts.change === false ? null : tx.outputs.length
+  if (changeVout != null) tx.outputs.push({ value: 0, script: opts.key.lockingScript() })
 
   applyFee(tx, {
     inputValues: opts.funding.map(f => f.utxo.satoshis),
@@ -140,7 +178,7 @@ export async function buildGenesisTx(opts) {
   })
   signFunding(tx, opts.key, opts.funding)
 
-  const changeSats = tx.outputs[changeVout]?.value ?? 0
+  const changeSats = changeVout == null ? 0 : tx.outputs[changeVout].value
   return {
     tx,
     tx2Id: tx.txid(),
@@ -228,33 +266,19 @@ export async function createCollection(
       }
     : undefined
 
-  const numOutputs = 1 + (file ? 1 : 0) + (storefront ? 1 : 0) + (params.mockupManifest?.length ? 1 : 0) + mintCount
-  const tx1Bytes = 400 + (file ? file.fileBytes.length : 0)
-    + (params.cover ? params.cover.bytes.length : 0)
-    + (params.backCover ? params.backCover.bytes.length : 0)
-  const tx2Bytes = 300 + mintCount * 80
-  const estFee = Math.ceil(((tx1Bytes + tx2Bytes) * feePerKb) / 1000)
-  const target = numOutputs * sats + estFee + Math.max(1000, Math.ceil(estFee * 0.1))
-  const selected = selectFunding(await getSafeUtxos(provider), target)
-  const funding = selected.map(u => ({ utxo: u }))
-
-  const t1 = await buildTemplateTx({ key, funding, template, file, storefront, mockup: params.mockupManifest, outputSats: sats, feePerKb })
-  if (t1.changeVout == null) {
-    throw new Error('Insufficient funding: the template tx left no change to fund the genesis mint. Add more funds.')
-  }
-  const t2Funding = [
-    {
-      utxo: { txId: t1.tx1Id, outputIndex: t1.changeVout, satoshis: t1.changeSats, script: '' },
-    },
-  ]
-  const t2 = await (params.genesisTx ?? buildGenesisTx)({
-    key,
-    funding: t2Funding,
-    tx1Id: t1.tx1Id,
-    mintCount,
-    stateData: params.initialStateData ?? '',
-    outputSats: sats,
-    feePerKb,
+  const { selected, built: { t1, t2 } } = await fundByBuilding(await getSafeUtxos(provider), async (funding, change) => {
+    const t1 = await buildTemplateTx({ key, funding, template, file, storefront, mockup: params.mockupManifest, outputSats: sats, feePerKb })
+    const t2 = await (params.genesisTx ?? buildGenesisTx)({
+      key,
+      funding: [{ utxo: { txId: t1.tx1Id, outputIndex: t1.changeVout, satoshis: t1.changeSats, script: '' } }],
+      tx1Id: t1.tx1Id,
+      mintCount,
+      stateData: params.initialStateData ?? '',
+      outputSats: sats,
+      feePerKb,
+      change,
+    })
+    return { t1, t2 }
   })
 
   if (params.confirmSpend != null && !(await params.confirmSpend(spentSats(selected, t2.changeSats)))) {

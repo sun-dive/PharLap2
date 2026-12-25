@@ -246,6 +246,31 @@ let editionLock
   globalThis.setTimeout = realTimeout
 }
 
+// ── ★★★ 7 · A GIFT LINK HOLDS ITS CLAIM, AND NOTHING MORE; NO CLAIM WRITES A NOTE ───────────────────
+{
+  const E = { txId: 'ab'.repeat(31) + '07', outputIndex: 0, satoshis: 1000, lockBytes: editionLock }
+  const linkSats = await EB.giftClaimSats(E)
+  const gift = Signer.fromSeed(new Uint8Array(64).fill(81)), friend = Signer.fromSeed(new Uint8Array(64).fill(82))
+  const claimWith = async (note) => {
+    const sent = []
+    const net = {
+      getUnspentByScriptHash: async (hash) =>
+        (EB.wocScriptHash(gift.lockingScript()) === hash ? [{ txId: 'ac'.repeat(32), outputIndex: 0, satoshis: linkSats, script: '' }] : []),
+      getSourceTransaction: async () => ({ outputs: [{ value: 1000 }] }),
+      broadcast: async (hex) => { sent.push(Tx.parse(hex)); return 'ok' },
+      registerPendingTx: () => {},
+    }
+    await EB.claimGiftEdition(net, friend, { giftWif: gift.toWif(), editionTxId: E.txId, editionOutputIndex: 0, editionLockHex: toHex(Uint8Array.from(editionLock)), note })
+    return sent[0]
+  }
+  const feeOf = (tx) => 1000 + linkSats - tx.outputs.reduce((a, o) => a + o.value, 0)
+  const exact = await claimWith(undefined)
+  ok(exact.outputs.length === 4 && feeOf(exact) === linkSats - (1000 + 500 + 1500),
+     `★★★ a copy's gift link holds its claim exactly: the copy's bond, both fees and a fee of ${feeOf(exact)}; no change, nothing over`)
+  const handed = await claimWith({ text: 'with love, from the publisher' })
+  ok(handed.hex() === exact.hex(), '★★ a claim writes no note, even handed one: the same claim, byte for byte')
+}
+
 rmSync(tmp, { recursive: true, force: true })
 console.log(`\n${fail === 0 ? '✅' : '⚠'}  ${pass} passed · ${fail} failed   [edition covenants · mint, replicate, transfer, burn, gift claims]`)
 process.exit(fail === 0 ? 0 : 1)
