@@ -25,6 +25,8 @@ await link({ entryPoints: [join(HERE, '..', 'src', 'editionBuilder.js')], outfil
 const EB = await import(pathToFileURL(join(tmp, 'eb.mjs')).href)
 await link({ entryPoints: [join(HERE, '..', 'src', 'covenant.js')], outfile: join(tmp, 'cv.mjs') })
 const CV = await import(pathToFileURL(join(tmp, 'cv.mjs')).href)
+await link({ entryPoints: [join(HERE, '..', 'src', 'sellerNote.js')], outfile: join(tmp, 'sn.mjs') })
+const SN = await import(pathToFileURL(join(tmp, 'sn.mjs')).href)
 
 const publisher = Signer.fromSeed(new Uint8Array(64).fill(71))
 const holder = Signer.fromSeed(new Uint8Array(64).fill(72))
@@ -110,6 +112,36 @@ const genesis = await EB.buildEditionGenesisTx({ key: publisher, funding: fundin
   const found = await EB.scanIncomingEditions(p, toHex(holder.publicKey()))
   ok(found.length === 1 && found[0].txId === genesis.txId && found[0].outputIndex === genesis.editionVouts[0],
      `★★★ the holder's scan still finds it, through the full history (${found.length})`)
+}
+
+// ── ★★★ 4 · a copy's note, read where its writer's 1 sat sits: its seller's, else its publisher's ─────
+// No sale carries a note. The publisher is found from TX1: the key in its funding input whose hash the covenant names.
+{
+  const vout = genesis.editionVouts[0]
+  const rep = await EB.buildReplicateTx({
+    edition: { txId: genesis.txId, outputIndex: vout, satoshis: 1000, lockBytes: Array.from(genesis.tx.outputs[vout].script) },
+    terms, buyerKey: buyer, funding: funding(4, 300000),
+  })
+  const tx1 = { txid: () => TX1, outputs: [],
+    inputs: [{ txid: new Uint8Array(32).fill(7), vout: 0, script: Uint8Array.from([0x47, ...new Array(71).fill(0), 0x21, ...publisher.publicKey()]) }] }
+  let coins = 10
+  const publish = async (key, text) => {
+    const sent = []
+    await SN.publishSellerNote({
+      getUtxos: async () => [{ txId: 'cc'.repeat(31) + (coins++).toString(16).padStart(2, '0'), outputIndex: 0, satoshis: 50000, script: '' }],
+      getUnspentByScriptHash: async () => [], broadcast: async (hex) => { sent.push(Tx.parse(hex)); return 'ok' }, registerPendingTx: () => {},
+    }, key, TX1, { text, heading: text })
+    return sent[0]
+  }
+  const heights = new Map([[genesis.txId, 900001], [rep.txId, 900002]])
+  const byPublisher = await publish(publisher, "the publisher's")
+  let mine = await EB.scanIncomingEditions(net([tx1, genesis.tx, rep.tx, byPublisher], heights), toHex(buyer.publicKey()))
+  ok(mine.length === 1 && mine[0].sellerNote?.text === "the publisher's" && mine[0].sellerNote.writer === toHex(publisher.publicKey()),
+     "★★★ a copy whose seller wrote no note shows its publisher's, at the publisher's note address, the publisher found from TX1")
+  const bySeller = await publish(holder, "the seller's")
+  mine = await EB.scanIncomingEditions(net([tx1, genesis.tx, rep.tx, byPublisher, bySeller], heights), toHex(buyer.publicKey()))
+  ok(mine[0]?.sellerNote?.text === "the seller's" && rep.tx.outputs.length === 5,
+     "★★★ …the seller's own note overrides the publisher's on the copy they sold, and the sale itself carries none")
 }
 
 rmSync(tmp, { recursive: true, force: true })
